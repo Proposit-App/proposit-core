@@ -1,0 +1,10 @@
+tcw-version: 4.0.0
+name: Argument Evaluation
+kind: Feature
+relatesTo: []
+vocabulary:
+    - proposit-core.taxonomy/argument
+    - proposit-core.taxonomy/argument/premise
+    - proposit-core.taxonomy/argument/propositional-expression/propositional-variable
+    - proposit-core.taxonomy/argument/propositional-expression/operator-expression
+    - proposit-core.taxonomy/analysis

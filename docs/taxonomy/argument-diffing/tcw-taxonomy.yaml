@@ -1,0 +1,7 @@
+tcw-version: 4.0.0
+name: Argument Diffing
+kind: Feature
+relatesTo: []
+vocabulary:
+    - proposit-core.taxonomy/argument
+    - proposit-core.taxonomy/argument/fork

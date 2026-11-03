@@ -1,0 +1,11 @@
+tcw-version: 4.0.0
+name: Argument Construction
+kind: Feature
+relatesTo: []
+vocabulary:
+    - proposit-core.taxonomy/argument
+    - proposit-core.taxonomy/argument/claim
+    - proposit-core.taxonomy/argument/premise
+    - proposit-core.taxonomy/argument/propositional-expression
+    - proposit-core.taxonomy/argument/propositional-expression/propositional-variable
+    - proposit-core.taxonomy/claim-connection

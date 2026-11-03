@@ -1,0 +1,5 @@
+tcw-version: 4.0.0
+title: Clean up the repository's structure and readability without changing behaviour
+stage: completed
+priority: medium
+tags: [tech-debt]

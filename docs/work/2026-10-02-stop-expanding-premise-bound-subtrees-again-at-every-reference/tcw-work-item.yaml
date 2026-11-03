@@ -1,0 +1,5 @@
+tcw-version: 4.0.0
+title: Stop expanding premise-bound subtrees again at every reference
+stage: request
+priority: medium
+tags: [tech-debt]

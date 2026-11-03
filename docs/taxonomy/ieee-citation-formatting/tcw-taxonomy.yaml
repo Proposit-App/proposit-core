@@ -1,0 +1,8 @@
+tcw-version: 4.0.0
+name: IEEE Citation Formatting
+kind: Feature
+relatesTo: []
+vocabulary:
+    - proposit-core.taxonomy/reference
+    - proposit-core.taxonomy/reference/calendar-date
+    - proposit-core.taxonomy/argument/claim/citation-claim
