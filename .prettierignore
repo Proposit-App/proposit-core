@@ -14,5 +14,5 @@ src/lib/core/parser/formula-gen.js
 test/extensions/pipelines/fixtures/**/v2-recorded-llm.json
 test/extensions/pipelines/fixtures/**/scribe-recorded-llm.json
 
-# Rewritten by the tcw CLI on every run, in its own YAML indentation.
-tcw-config.yaml
+# Written by the tcw CLI, in its own YAML indentation.
+.tcw/
