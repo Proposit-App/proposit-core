@@ -1,0 +1,4 @@
+tcw-version: 4.0.0
+name: propositional expression
+parent: proposit-core.taxonomy/argument
+relatesTo: []

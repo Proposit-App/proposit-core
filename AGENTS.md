@@ -47,7 +47,7 @@ Opt-in live integration suites exercise the provider against the real Responses 
 
 ## Change requests
 
-This repository's work board lives in `docs/work/`, inside this repository. It connects to no other project: a project that uses this library may read this board as an upstream project, but nothing here refers back to it.
+This repository's work board lives in `docs/work/`, inside this repository. It connects to no other project: a project that uses this library may name this one as a parent in its own TCW configuration and read this board, but nothing here refers back to it.
 
 Change requests arrive as items at the board's inbox stage (`tcw work list --stage inbox`). Decide on them with `tcw work stage prompt inbox`, or the `tcw:commands-process-inbox` skill, which runs it.
 

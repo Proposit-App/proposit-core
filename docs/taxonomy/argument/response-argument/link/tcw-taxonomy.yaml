@@ -1,0 +1,9 @@
+tcw-version: 4.0.0
+name: Link
+parent: proposit-core.taxonomy/argument/response-argument
+kind: Vocabulary
+relatesTo:
+    - proposit-core.taxonomy/argument/premise
+    - proposit-core.taxonomy/argument/propositional-expression/propositional-variable/expression-bound-variable
+    - proposit-core.taxonomy/argument/response-argument/move
+    - proposit-core.taxonomy/carried-value

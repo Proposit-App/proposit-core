@@ -1,0 +1,7 @@
+tcw-version: 4.0.0
+title: Forking breaks bindings into another argument
+stage: completed
+priority: highest
+effort: low
+complexity: low
+tags: [bug]

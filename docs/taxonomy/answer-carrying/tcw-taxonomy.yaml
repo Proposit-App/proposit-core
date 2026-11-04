@@ -1,0 +1,9 @@
+tcw-version: 4.0.0
+name: Answer carrying
+kind: Feature
+relatesTo: []
+vocabulary:
+    - proposit-core.taxonomy/argument
+    - proposit-core.taxonomy/carried-value
+    - proposit-core.taxonomy/argument/response-argument
+    - proposit-core.taxonomy/argument/response-argument/link

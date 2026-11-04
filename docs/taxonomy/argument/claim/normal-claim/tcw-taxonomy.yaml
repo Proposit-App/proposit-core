@@ -1,0 +1,4 @@
+tcw-version: 4.0.0
+name: normal claim
+parent: proposit-core.taxonomy/argument/claim
+relatesTo: []

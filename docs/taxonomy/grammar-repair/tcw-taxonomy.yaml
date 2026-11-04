@@ -1,0 +1,8 @@
+tcw-version: 4.0.0
+name: Grammar Repair
+kind: Feature
+relatesTo: []
+vocabulary:
+    - proposit-core.taxonomy/argument/propositional-expression
+    - proposit-core.taxonomy/argument/propositional-expression/formula-expression
+    - proposit-core.taxonomy/grammar-violation

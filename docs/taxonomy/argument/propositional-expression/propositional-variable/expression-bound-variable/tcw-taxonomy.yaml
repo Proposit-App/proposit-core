@@ -1,0 +1,8 @@
+tcw-version: 4.0.0
+name: Expression-Bound Variable
+parent: proposit-core.taxonomy/argument/propositional-expression/propositional-variable
+kind: Vocabulary
+relatesTo:
+    - proposit-core.taxonomy/argument/response-argument
+    - proposit-core.taxonomy/argument/response-argument/link
+    - proposit-core.taxonomy/argument/propositional-expression

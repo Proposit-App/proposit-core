@@ -1,0 +1,5 @@
+tcw-version: 4.0.0
+name: Axiom Connection
+parent: proposit-core.taxonomy/claim-connection
+kind: Vocabulary
+relatesTo: []

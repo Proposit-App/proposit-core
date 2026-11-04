@@ -1,0 +1,5 @@
+tcw-version: 4.0.0
+title: IEEE citation dates render a day off outside UTC
+stage: completed
+priority: medium
+tags: [bug]
