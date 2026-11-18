@@ -15,4 +15,8 @@
   Subscribers are now notified and `getSnapshot` returns a fresh snapshot
   after a patch, and `getCollectionChecksum("premises")` reflects it without
   an explicit `flushChecksums`. Link checks also see a patched field the
-  checksum configuration leaves out.
+  checksum configuration leaves out. Because a patch now notifies
+  subscribers like every other change, a subscriber that calls
+  `patchExpressionAppFields` each time it is notified will now call itself
+  again and again. Patch only when the value actually differs, as you would
+  for any other change made from inside a subscriber.
