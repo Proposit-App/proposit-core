@@ -68,6 +68,24 @@ export function yearOrUndated(): TSegmentInstructionConditional {
     })
 }
 
+/**
+ * The year in parentheses, "(2024)", for the IEEE forms that bracket it, or
+ * "(n.d.)" when the source is undated. The brackets are prefix and suffix
+ * segments, so the year segment's text stays the bare date, and "(n.d.)" is
+ * never wrapped a second time.
+ */
+export function parenthesizedYearOrUndated(): TSegmentInstructionConditional {
+    return whenPresent(
+        "year",
+        [
+            literal("(", "prefix"),
+            calendarDateField("year", "year"),
+            literal(")", "suffix"),
+        ],
+        { otherwise: [literal("(n.d.)", "year")] }
+    )
+}
+
 /** A segment showing fixed text. */
 export function literal(
     text: string,

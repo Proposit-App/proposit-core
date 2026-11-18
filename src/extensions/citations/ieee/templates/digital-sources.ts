@@ -4,6 +4,7 @@ import {
     separator,
     stringField,
     yearOrUndated,
+    parenthesizedYearOrUndated,
     calendarDateField,
     literal,
     authorsLead,
@@ -17,27 +18,46 @@ import {
 } from "./fragments.js"
 import type { TSegmentInstruction } from "./instruction-types.js"
 
-// Dataset: [authors, ", "], title(quoted), ", ", repository(misc), [", ver. ", version(misc)], ", ", year, [", doi: ", doi], ". ", "[Online]. Available: ", url(link)
+// Dataset: [authors, ", ", year | title(quoted), ", ", year] — with authors: authors, ", ", year, ", ", title(quoted) — then ", ", repository(misc), [", ver. ", version(misc)], [", doi: ", doi], ". ", "[Online]. Available: ", url(link)
+// IEEE puts the date right after the author; with no author, right after the title.
 export const DATASET_TEMPLATE: TSegmentInstruction[] = [
-    optionalAuthorsLead(", "),
-    stringField("title", "title", "quoted"),
+    whenPresent(
+        "authors",
+        [
+            authorsLead(),
+            separator(", "),
+            yearOrUndated(),
+            separator(", "),
+            stringField("title", "title", "quoted"),
+        ],
+        {
+            checkLength: true,
+            otherwise: [
+                stringField("title", "title", "quoted"),
+                separator(", "),
+                yearOrUndated(),
+            ],
+        }
+    ),
     separator(", "),
     stringField("repository", "misc"),
     versionIfPresent(),
-    separator(", "),
-    yearOrUndated(),
     doiIfPresent(),
     separator(". "),
     ...onlineAvailable(),
 ]
 
-// Software: [authors, ", "], title(italic), [", ver. ", version(misc)], ", ", year, [". ", publisher], [". ", "doi: ", doi], ". ", "[Online]. Available: ", url(link)
+// Software: [authors, ". "], title(italic), ". ", "(", year, ")" | "(n.d.)", [". ", "ver. ", version(misc)], [". ", publisher], [". ", "doi: ", doi], ". ", "[Online]. Available: ", url(link)
 export const SOFTWARE_TEMPLATE: TSegmentInstruction[] = [
-    optionalAuthorsLead(", "),
+    optionalAuthorsLead(". "),
     stringField("title", "title", "italic"),
-    versionIfPresent(),
-    separator(", "),
-    yearOrUndated(),
+    separator(". "),
+    parenthesizedYearOrUndated(),
+    whenPresent("version", [
+        separator(". "),
+        literal("ver. ", "prefix"),
+        stringField("version", "misc"),
+    ]),
     whenPresent("publisher", [
         separator(". "),
         stringField("publisher", "publisher"),

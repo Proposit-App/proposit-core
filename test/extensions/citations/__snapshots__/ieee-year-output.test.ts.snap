@@ -104,7 +104,23 @@ exports[`citations dated by a four-digit year > Course renders as it did 1`] = `
   },
   {
     "role": "separator",
-    "text": ", ",
+    "text": ". ",
+  },
+  {
+    "role": "prefix",
+    "text": "(",
+  },
+  {
+    "role": "year",
+    "text": "2024",
+  },
+  {
+    "role": "suffix",
+    "text": ")",
+  },
+  {
+    "role": "separator",
+    "text": ". ",
   },
   {
     "role": "title",
@@ -129,14 +145,6 @@ exports[`citations dated by a four-digit year > Course renders as it did 1`] = `
   },
   {
     "role": "separator",
-    "text": ", ",
-  },
-  {
-    "role": "year",
-    "text": "2024",
-  },
-  {
-    "role": "separator",
     "text": ".",
   },
 ]
@@ -154,16 +162,16 @@ exports[`citations dated by a four-digit year > Dataset renders as it did 1`] = 
     "text": ", ",
   },
   {
-    "role": "misc",
-    "text": "Zenodo",
+    "role": "year",
+    "text": "2024",
   },
   {
     "role": "separator",
     "text": ", ",
   },
   {
-    "role": "year",
-    "text": "2024",
+    "role": "misc",
+    "text": "Zenodo",
   },
   {
     "role": "separator",
@@ -518,11 +526,19 @@ exports[`citations dated by a four-digit year > Software renders as it did 1`] =
   },
   {
     "role": "separator",
-    "text": ", ",
+    "text": ". ",
+  },
+  {
+    "role": "prefix",
+    "text": "(",
   },
   {
     "role": "year",
     "text": "2024",
+  },
+  {
+    "role": "suffix",
+    "text": ")",
   },
   {
     "role": "separator",

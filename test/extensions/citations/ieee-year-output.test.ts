@@ -1,6 +1,7 @@
 // The citation text of every reference type dated by a year, pinned from
 // the output before the year became a calendar date: a four-digit year must
-// keep rendering exactly as it did.
+// keep rendering exactly as it did. Dataset, Software and Course were pinned
+// again when their year moved to where IEEE's Reference Guide puts it.
 
 import { describe, expect, it } from "vitest"
 

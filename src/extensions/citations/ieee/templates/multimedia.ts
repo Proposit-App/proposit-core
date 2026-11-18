@@ -3,7 +3,7 @@
 import {
     separator,
     stringField,
-    yearOrUndated,
+    parenthesizedYearOrUndated,
     calendarDateField,
     literal,
     singleAuthorLead,
@@ -44,10 +44,12 @@ export const PODCAST_TEMPLATE: TSegmentInstruction[] = [
     ...onlineAvailable(),
 ]
 
-// Course: instructor(single), ", ", title(italic), ", ", institution, [", ", courseCode(misc)], ", ", term(misc), ", ", year, "."
+// Course: instructor(single), ". ", "(", year, ")" | "(n.d.)", ". ", title(italic), ", ", institution, [", ", courseCode(misc)], ", ", term(misc), "."
 export const COURSE_TEMPLATE: TSegmentInstruction[] = [
     singleAuthorLead("instructor"),
-    separator(", "),
+    separator(". "),
+    parenthesizedYearOrUndated(),
+    separator(". "),
     stringField("title", "title", "italic"),
     separator(", "),
     stringField("institution", "institution"),
@@ -57,8 +59,6 @@ export const COURSE_TEMPLATE: TSegmentInstruction[] = [
     ]),
     separator(", "),
     stringField("term", "misc"),
-    separator(", "),
-    yearOrUndated(),
     separator("."),
 ]
 
