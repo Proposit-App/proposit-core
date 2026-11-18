@@ -521,7 +521,10 @@ export interface TArgumentExpressionQueries<
      * by the engine's auto-normalization. It resolves the owning premise
      * internally, applies the patch in place, and marks the expression
      * dirty — callers cannot patch without marking or mark without
-     * patching (atomic patch-and-mark).
+     * patching (atomic patch-and-mark). The argument then treats the patch
+     * as a change like any other: its cached checksums are recomputed on the
+     * next read, its reactive snapshot is rebuilt for that premise, and its
+     * subscribers are notified.
      *
      * @param expressionId - The ID of the expression to patch.
      * @param fields - Fields to merge into the expression. A field whose

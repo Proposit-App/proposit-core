@@ -12,6 +12,7 @@ import type {
     TCoreClaimType,
 } from "../../src/lib/schemata/index.js"
 import { isPremiseBound } from "../../src/lib/schemata/index.js"
+import type { TCoreChecksumConfig } from "../../src/lib/types/checksum.js"
 
 type TOperator = "not" | "and" | "or" | "xor" | "implies" | "iff"
 
@@ -99,6 +100,8 @@ export interface TBuildInput {
     premises?: (TNode | TPremiseSpec)[]
     /** Claim types by name; unlisted claims are `"normal"`. */
     claimTypes?: Record<string, TCoreClaimType>
+    /** The fields each entity's checksum covers; the defaults when absent. */
+    checksumConfig?: TCoreChecksumConfig
 }
 
 export interface TBuilt {
@@ -135,7 +138,12 @@ export function build(input: TBuildInput): TBuilt {
                 : {}),
         },
         lib,
-        { behavior: "permissive" }
+        {
+            behavior: "permissive",
+            ...(input.checksumConfig
+                ? { checksumConfig: input.checksumConfig }
+                : {}),
+        }
     )
 
     const exprIds = new Map<string, string>()

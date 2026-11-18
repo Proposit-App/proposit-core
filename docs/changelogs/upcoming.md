@@ -16,3 +16,14 @@
   are equal, and the checksum notices a change made through
   `PremiseEngine.loadExpressions`, which does not reach `markDirty`. Pinned by
   `test/core/response-check-cache.test.ts`.
+- `ArgumentEngine.patchExpressionAppFields` now records the patch on the
+  argument as every other premise mutation does: it calls the argument's
+  `markDirty` (bumping the revision and clearing the cached meta, descendant,
+  combined and collection checksums), marks the premise for the reactive
+  snapshot, and notifies subscribers. Before, only the premise was marked, so
+  `getCollectionChecksum` returned the value from before the patch,
+  `getSnapshot` returned the earlier snapshot object, subscribers were not
+  called, and `checkLink` could serve an analysis from before the patch when
+  the `checksumConfig` left the patched field (for example `operator`) out of
+  the expression checksum. Pinned by `test/core/response-check-cache.test.ts`
+  and `test/core/expression-mutations.test.ts`.

@@ -11,3 +11,8 @@
 - **Editing a response no longer grows memory.** Holding one snapshot of the
   argument answered while a response is edited and re-checked used to keep
   the results for every version checked. Only the latest are kept now.
+- **`patchExpressionAppFields` is seen by the rest of the argument.**
+  Subscribers are now notified and `getSnapshot` returns a fresh snapshot
+  after a patch, and `getCollectionChecksum("premises")` reflects it without
+  an explicit `flushChecksums`. Link checks also see a patched field the
+  checksum configuration leaves out.

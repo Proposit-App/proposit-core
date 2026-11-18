@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
+import { DEFAULT_CHECKSUM_CONFIG } from "../../src/lib/checksum-config"
 import * as combinedPremiseSet from "../../src/lib/core/response/combined-premise-set"
 import {
     at,
@@ -7,6 +8,7 @@ import {
     labelled,
     newLib,
     not,
+    or,
     v,
     x,
     type TBuilt,
@@ -145,6 +147,41 @@ describe("the analysis behind checkLink and checkResponseCoherent", () => {
         // `loadExpressions` marks only the premise changed, so the argument
         // sees the change through its checksum alone.
         empty.loadExpressions(ruleR1ImpliesNotX(response, empty.getId()))
+
+        expect(check()).toMatchObject({ status: "follows" })
+    })
+
+    it("notices an operator patched in place when the checksum leaves operators out", () => {
+        const lib = newLib()
+        const t = target(lib)
+        const snapshot = t.engine.snapshot()
+        const expressionFields = new Set(
+            DEFAULT_CHECKSUM_CONFIG.expressionFields
+        )
+        expressionFields.delete("operator")
+        const response = build({
+            id: "y",
+            version: 0,
+            lib,
+            respondsTo: t,
+            checksumConfig: { expressionFields },
+            premises: [
+                v("R1"),
+                at("rule", or(v("R1"), not(x("x")))),
+                labelled("link", not(x("x"))),
+            ],
+        })
+        const check = () =>
+            response.engine.checkLink(response.premise("link"), snapshot)
+        expect(check()).toMatchObject({ status: "asserted" })
+        const before = response.engine.getArgument().combinedChecksum
+
+        // `R1 ∨ ¬x` becomes `R1 → ¬x`, from which `¬x` follows. The checksum
+        // cannot see the change, so only the argument's own record of it can.
+        response.engine.patchExpressionAppFields(response.expr("rule"), {
+            operator: "implies",
+        })
+        expect(response.engine.getArgument().combinedChecksum).toBe(before)
 
         expect(check()).toMatchObject({ status: "follows" })
     })
