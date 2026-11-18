@@ -1,6 +1,6 @@
 tcw-version: 4.0.0
 title: Keep the schema-retry note on a retried conversation turn
-stage: qa
+stage: completed
 priority: medium
 tags:
 - bug
