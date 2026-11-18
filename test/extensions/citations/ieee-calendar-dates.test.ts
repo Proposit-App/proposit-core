@@ -250,12 +250,23 @@ describe("year fields", () => {
             const undatedSegments = formatCitationParts(
                 undated as TIEEEReference
             ).segments
+            // A form that brackets the year, "(2024)", shows "(n.d.)" in place
+            // of the brackets and the year together, never "((n.d.))".
+            const isBracket = (index: number, text: string) =>
+                datedSegments[index]?.text === text &&
+                datedSegments[text === "(" ? index + 1 : index - 1]?.role ===
+                    "year"
             expect(undatedSegments).toEqual(
-                datedSegments.map((segment) =>
-                    segment.role === "year"
-                        ? { ...segment, text: "(n.d.)" }
-                        : segment
-                )
+                datedSegments
+                    .filter(
+                        (_segment, index) =>
+                            !isBracket(index, "(") && !isBracket(index, ")")
+                    )
+                    .map((segment) =>
+                        segment.role === "year"
+                            ? { ...segment, text: "(n.d.)" }
+                            : segment
+                    )
             )
         })
     })
