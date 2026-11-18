@@ -9,8 +9,9 @@
       `A. Brown, 2024, "Climate Data", Zenodo, ver. 2, doi: …` (was
       `A. Brown, "Climate Data", Zenodo, ver. 2, 2024, doi: …`).
     - **Software** shows its date in parentheses right after the title, with
-      periods between the parts: `A. Brown. MyApp. (2024). ver. 1.0. Acme.
-doi: …` (was `A. Brown, MyApp, ver. 1.0, 2024. Acme. doi: …`).
+      periods between the parts:
+      `A. Brown. MyApp. (2024). ver. 1.0. Acme. doi: …` (was
+      `A. Brown, MyApp, ver. 1.0, 2024. Acme. doi: …`).
     - A **Course** shows its year in parentheses right after the instructor:
       `A. Brown. (2024). Intro to CS, MIT, 6.0001, Fall.` (was
       `A. Brown, Intro to CS, MIT, 6.0001, Fall, 2024.`).
