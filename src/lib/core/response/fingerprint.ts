@@ -285,10 +285,12 @@ export function structuralFingerprint(
  * premise but ignores one nested in the conclusion, so a nested expression is
  * split by whether its premise is the conclusion (`nestedInConclusion`).
  *
- * The root of a derivation premise that is the conclusion (which D-6
- * forbids, but evaluation still runs) carries a rejected final step, where
- * any other derivation premise's root carries nothing, so it gets its own
- * label, `derivationConclusionRoot`. It is not merged with `conclusionRoot`:
+ * The root operator of a derivation premise that is the conclusion (which
+ * D-6 forbids, but evaluation still runs) carries a rejected final step,
+ * where any other derivation premise's root carries nothing, so it gets its
+ * own label, `derivationConclusionRoot`. A variable or formula node at that
+ * root keeps `inDerivation`: an answer on it carries the same thing wherever
+ * it sits in the premise. The label is not merged with `conclusionRoot`:
  * that would hide a conclusion premise changing between freeform and
  * derivation, which is a change of position class. (Below a derivation
  * premise's root no finer split is needed: its root is a variable, `implies`
@@ -309,18 +311,19 @@ export function bindingPositionOf(
     const index = indexOf(snapshot)
     const premise = index.premiseOfExpression.get(expressionId)!
     const inConclusion = premise.id === index.conclusionPremiseId
-    if (positionClass === "inDerivation")
-        return inConclusion &&
-            isAtRoot(index, expressionOf(index, expressionId))
+    if (positionClass === "inDerivation") {
+        const expr = expressionOf(index, expressionId)
+        return inConclusion && expr.type === "operator" && isAtRoot(index, expr)
             ? "derivationConclusionRoot"
             : "inDerivation"
+    }
     return inConclusion ? "nestedInConclusion" : "nested"
 }
 
 /**
  * Where an expression sits in its argument: the root of a freeform premise,
- * the root of the conclusion premise, below a premise root, or anywhere in a
- * derivation premise.
+ * the root of the conclusion premise when that is not a derivation premise,
+ * below a premise root, or anywhere in a derivation premise.
  *
  * @throws When the snapshot has no such expression.
  */

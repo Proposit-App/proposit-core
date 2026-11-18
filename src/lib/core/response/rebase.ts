@@ -69,9 +69,9 @@ class OutsideComparer {
      * Reasons the subtree rooted at `idA` in `snapA` differs from the one
      * rooted at `idB` in `snapB`. `position` means the two sit in different
      * position classes, or one is nested in the conclusion premise and the
-     * other nested in another premise, or one is the root of a derivation
-     * premise that is the conclusion and the other is elsewhere in a
-     * derivation premise.
+     * other nested in another premise, or one is the root operator of a
+     * derivation premise that is the conclusion and the other is elsewhere
+     * in a derivation premise.
      */
     compareSubtrees(
         snapA: TArgumentEngineSnapshot,
@@ -259,8 +259,8 @@ function assertRebaseTargets(
  * - `changed` when the expression's structure (`content`) or position
  *   (`position`: its position class; for a nested expression, whether its
  *   premise is the conclusion; for an expression in a derivation premise,
- *   whether it is the root of that premise while the premise is the
- *   conclusion) differs, or when something it references in another
+ *   whether it is the root operator of that premise while the premise is
+ *   the conclusion) differs, or when something it references in another
  *   argument is pinned to a different version that differs (`content`) or
  *   cannot be compared because a snapshot was not supplied
  *   (`outsideReferenceRepinned`);

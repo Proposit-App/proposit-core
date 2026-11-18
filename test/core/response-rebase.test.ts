@@ -600,6 +600,46 @@ describe("classifyBindings", () => {
                 })
             }
         )
+
+        // Only an operator at the root of a derivation conclusion carries a
+        // rejected final step. A variable there carries the same statement
+        // wherever it sits in the premise, so gaining sources above it is no
+        // change of position.
+        it("a variable at the root of a derivation conclusion that gains sources above it is unchanged", () => {
+            const lib = newLib()
+            const q = (): TNode => withId("x-q", at("q", v("Q")))
+            const x3 = build({
+                id: "x",
+                version: 3,
+                lib,
+                conclusion: { tree: q(), derivedClaim: "Q" },
+                claimTypes: { S: "citation", T: "citation" },
+            })
+            const x4 = build({
+                id: "x",
+                version: 4,
+                lib,
+                conclusion: {
+                    tree: implies(and(v("S"), v("T")), q()),
+                    derivedClaim: "Q",
+                },
+                claimTypes: { S: "citation", T: "citation" },
+            })
+            expect(x4.expr("q")).toBe(x3.expr("q"))
+            const y = build({
+                id: "y",
+                version: 1,
+                lib,
+                respondsTo: x3,
+                premises: [x("q")],
+            })
+            const { bindings } = classifyBindings(
+                y.engine,
+                x3.engine.snapshot(),
+                x4.engine.snapshot()
+            )
+            expect(bindings[0]?.status).toBe("unchanged")
+        })
     })
 
     it("lists the premises reached through the removal of a premise that uses the variable", () => {

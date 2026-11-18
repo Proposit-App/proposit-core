@@ -181,8 +181,8 @@ export type TPositionClass =
  *   three ways: its position class (see {@link TPositionClass}) differs; it
  *   is `nested` in both versions and its premise is the conclusion in one but
  *   not the other; or it is `inDerivation` in both versions and it is the
- *   root of that derivation premise while the premise is the conclusion in
- *   one version but not the other. Each changes what an answer on a link to
+ *   root operator of that derivation premise while the premise is the
+ *   conclusion in one version but not the other. Each changes what an answer on a link to
  *   the expression carries.
  * - `outsideReferenceRepinned`: something the bound expression references in
  *   another argument is pinned to a different version, and the snapshots
