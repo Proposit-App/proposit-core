@@ -18,6 +18,7 @@ import type {
 } from "../pipelines/types.js"
 import type { TLlmProvider, TLlmTokenUsage, TResponseId } from "../llm/types.js"
 import { executeStage } from "../pipelines/single-stage.js"
+import { llmStage, readLlmStageConfig } from "../pipelines/llm-stage-helpers.js"
 import type { TStageOutcomeRecord } from "../pipelines/single-stage.js"
 import type { TSchema } from "typebox"
 
@@ -74,21 +75,25 @@ export type TExecuteTurnDeps = {
 // -- Internal: LLM provider wrapper ----------------------------------------
 //
 // Wraps the underlying provider to inject `previousResponseId` into each
-// `respond` call and capture the surfaced response id. Also replaces the
-// user message `llmStage`'s `buildPrompt` produced with the caller-supplied
-// one. Each turn gets its own wrapper holding its own input, so turns run at
-// once never see each other's message, retries included.
+// `respond` call and capture the surfaced response id. For a stage that
+// builds its own requests (one not made by `llmStage`), it also replaces the
+// request's user message with the caller-supplied one. An `llmStage` is
+// given the caller's message before it builds anything instead (see
+// `withCallerMessage`), so it is never replaced here. Each turn gets its own
+// wrapper holding its own input, so turns run at once never see each other's
+// message, retries included.
 
 function wrapProviderForTurn(
     llm: TLlmProvider,
     input: TTurnInput,
+    replaceUserMessage: boolean,
     captured: { responseId: TResponseId | null }
 ): TLlmProvider {
     const underlying = llm
     return {
         async respond<T>(req: import("../llm/types.js").TLlmRequest<T>) {
             req.previousResponseId = input.previousResponseId
-            req.userMessage = input.userMessage
+            if (replaceUserMessage) req.userMessage = input.userMessage
             const response = await underlying.respond(req)
             // Capture the response id if surfaced.
             if (response.rawResponseId) {
@@ -97,6 +102,41 @@ function wrapProviderForTurn(
             return response
         },
     }
+}
+
+// -- Internal: the caller's message as an `llmStage`'s own ------------------
+//
+// An `llmStage` retries an output that fails its schema (or its
+// `checkOutput`) by appending a note saying what was wrong to the user
+// message it built, and reports the message it built on its
+// `stage:llm-request` and `stage:llm-call` events. Replacing the message in
+// the provider wrapper would drop that note and make the events report a
+// message that was never sent, so the turn instead runs an `llmStage` built
+// from the same resolved config whose own user message is the caller's.
+// Every setting is carried over: the config is spread, and the resolved retry
+// policy, which has every field set, reproduces itself through `llmStage`'s
+// merge with the defaults. Returns `undefined` for a stage that carries no
+// `llmStage` config (a hand-written stage, or an `llmStage` result copied by
+// spreading it, which drops the carrier); that stage's message is replaced
+// in the wrapper as before. A stage `llmStage` built that was altered
+// afterwards (its `run` replaced in place) is rebuilt from its config, so the
+// alteration does not apply inside a turn.
+
+function withCallerMessage<TOut>(
+    stage: TStage<TOut>,
+    userMessage: string
+): TStage<TOut> | undefined {
+    const cfg = readLlmStageConfig(stage)
+    if (cfg === undefined) return undefined
+    return llmStage<TOut>({
+        ...cfg,
+        dependsOn: stage.dependsOn,
+        retry: cfg.retryPolicy,
+        buildPrompt: (ctx) => ({
+            system: cfg.buildPrompt(ctx).system,
+            user: userMessage,
+        }),
+    })
 }
 
 // -- executeTurn -----------------------------------------------------------
@@ -126,7 +166,7 @@ export async function executeTurn<TOut>(
  * conversation moves its chain only onto a completed turn's response.
  */
 export async function runTurn<TOut>(
-    stage: TStage<TOut>,
+    callerStage: TStage<TOut>,
     input: TTurnInput,
     deps: TExecuteTurnDeps
 ): Promise<{ result: TTurnResult<TOut>; completed: boolean }> {
@@ -135,9 +175,19 @@ export async function runTurn<TOut>(
         responseId: null,
     }
 
+    // An `llmStage` takes the caller's message as its own; any other stage
+    // has its message replaced in the provider wrapper.
+    const derived = withCallerMessage(callerStage, input.userMessage)
+    const stage = derived ?? callerStage
+
     // Wrap the LLM provider to inject `previousResponseId` and capture
     // the response id.
-    const wrapped = wrapProviderForTurn(deps.llm, input, captured)
+    const wrapped = wrapProviderForTurn(
+        deps.llm,
+        input,
+        derived === undefined,
+        captured
+    )
 
     // Create a synthetic pipeline containing just this stage.
     const stageId = stage.id
