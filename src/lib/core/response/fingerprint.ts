@@ -277,13 +277,17 @@ export function structuralFingerprint(
 }
 
 /**
- * The position class, refined by whether a nested expression sits in the
- * conclusion premise. Carrying an undercut strikes a premise for an operator
- * nested in any other premise but ignores one nested in the conclusion, so
- * two places with the same class can still mean different things to a link.
- * (Inside a derivation premise no finer split is needed: its root is a
- * variable, `implies` or `iff`, and those operators occur only at a root, so
- * an operator keeping its structure cannot move between root and nested.)
+ * The position class, refined by what an answer on a link there carries.
+ * Carrying an undercut strikes a premise for an operator nested in any other
+ * premise but ignores one nested in the conclusion, so a nested expression is
+ * split by whether its premise is the conclusion. The root of a derivation
+ * premise that is the conclusion (which D-6 forbids, but evaluation still
+ * runs) carries what a conclusion root carries, a rejected final step, where
+ * any other derivation premise's root carries nothing, so it counts as a
+ * conclusion root. (Below a derivation premise's root no finer split is
+ * needed: its root is a variable, `implies` or `iff`, and those operators
+ * occur only at a root, so an operator keeping its structure cannot move
+ * between root and nested.)
  *
  * @throws When the snapshot has no such expression.
  */
@@ -292,12 +296,17 @@ export function bindingPositionOf(
     expressionId: string
 ): string {
     const positionClass = positionClassOf(snapshot, expressionId)
-    if (positionClass !== "nested") return positionClass
+    if (positionClass !== "nested" && positionClass !== "inDerivation")
+        return positionClass
     const index = indexOf(snapshot)
     const premise = index.premiseOfExpression.get(expressionId)!
-    return premise.id === index.conclusionPremiseId
-        ? "nestedInConclusion"
-        : "nested"
+    const inConclusion = premise.id === index.conclusionPremiseId
+    if (positionClass === "inDerivation")
+        return inConclusion &&
+            isAtRoot(index, expressionOf(index, expressionId))
+            ? "conclusionRoot"
+            : "inDerivation"
+    return inConclusion ? "nestedInConclusion" : "nested"
 }
 
 /**

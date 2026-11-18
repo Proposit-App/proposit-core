@@ -281,7 +281,9 @@ export type TLinkAnswer = "agree" | "disagree"
  * - `ignoredInConclusion`: an undercut of an operator below the conclusion's
  *   root, which evaluation ignores.
  * - `derivationOperator`: an undercut in a derivation premise, which
- *   evaluation ignores.
+ *   evaluation ignores. The root of a derivation premise that is the
+ *   conclusion is the exception: evaluation reads a rejection there, so it
+ *   carries.
  * - `linkStep`: an inference link on another response's link, which has no
  *   step to dispute.
  * - `noLinkReached`: answering another response, the link fixes nothing any

@@ -95,7 +95,8 @@ export interface TBuildInput {
     lib: ClaimLibrary
     /** The argument this one answers; makes it a response. */
     respondsTo?: TBuilt
-    conclusion?: TNode
+    /** A spec lets the conclusion be a derivation premise, which D-6 forbids. */
+    conclusion?: TNode | TPremiseSpec
     premises?: (TNode | TPremiseSpec)[]
     /** Claim types by name; unlisted claims are `"normal"`. */
     claimTypes?: Record<string, TCoreClaimType>
@@ -284,10 +285,12 @@ export function build(input: TBuildInput): TBuilt {
     }
 
     if (input.conclusion !== undefined) {
-        const conclusionId = addPremise({
-            tree: input.conclusion,
-            label: "conclusion",
-        })
+        const conclusion = input.conclusion
+        const conclusionId = addPremise(
+            "kind" in conclusion
+                ? { tree: conclusion, label: "conclusion" }
+                : { label: "conclusion", ...conclusion }
+        )
         engine.setConclusionPremise(conclusionId)
     }
     for (const item of input.premises ?? []) {
