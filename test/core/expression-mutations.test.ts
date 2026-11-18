@@ -1362,6 +1362,73 @@ describe("patchExpressionAppFields", () => {
         expect(afterParentCs).not.toBe(beforeParentCs)
     })
 
+    it("the argument's premises collection checksum follows a patch", () => {
+        const engine = makeAppEngine()
+        engine.addVariable({
+            id: "v1",
+            symbol: "P",
+            argumentId: "arg-app",
+            argumentVersion: 1,
+            claimId: "claim-default",
+            claimVersion: 0,
+        })
+        const { result: pm } = engine.createPremise()
+        pm.addExpression({
+            id: "e1",
+            type: "variable",
+            variableId: "v1",
+            argumentId: "arg-app",
+            argumentVersion: 1,
+            premiseId: pm.getId(),
+            parentId: null,
+            position: 1,
+        } as TExpressionInput<TAppExpression>)
+        const before = engine.getCollectionChecksum("premises")
+
+        engine.patchExpressionAppFields("e1", { creatorId: "user-42" })
+
+        // Read without an explicit flush: the argument must know its cached
+        // collection checksum is out of date.
+        expect(engine.getCollectionChecksum("premises")).not.toBe(before)
+    })
+
+    it("tells subscribers and refreshes the reactive snapshot", () => {
+        const engine = makeAppEngine()
+        engine.addVariable({
+            id: "v1",
+            symbol: "P",
+            argumentId: "arg-app",
+            argumentVersion: 1,
+            claimId: "claim-default",
+            claimVersion: 0,
+        })
+        const { result: pm } = engine.createPremise()
+        pm.addExpression({
+            id: "e1",
+            type: "variable",
+            variableId: "v1",
+            argumentId: "arg-app",
+            argumentVersion: 1,
+            premiseId: pm.getId(),
+            parentId: null,
+            position: 1,
+        } as TExpressionInput<TAppExpression>)
+        const before = engine.getSnapshot()
+        const beforeChecksum =
+            before.premises[pm.getId()].expressions.e1.checksum
+        let notified = 0
+        engine.subscribe(() => notified++)
+
+        engine.patchExpressionAppFields("e1", { creatorId: "user-42" })
+
+        expect(notified).toBe(1)
+        const after = engine.getSnapshot()
+        expect(after).not.toBe(before)
+        const patched = after.premises[pm.getId()].expressions.e1
+        expect(patched.creatorId).toBe("user-42")
+        expect(patched.checksum).not.toBe(beforeChecksum)
+    })
+
     it("throws on unknown expression id", () => {
         const engine = makeAppEngine()
         expect(() =>

@@ -26,6 +26,11 @@ export interface TResponseCheckInput extends TCombinedSetInput {
     /** Problems that make every check answer `invalid`, decided by the caller. */
     problems: TLinkViolation[]
     /**
+     * The engine asking, used only for its identity: an analysis is reused
+     * only by the asker that it was computed for.
+     */
+    asker: object
+    /**
      * Changes whenever the response changes, so that the analysis of one
      * response and target pair is computed once and reused until then.
      */
@@ -55,9 +60,19 @@ interface TResponseAnalysis {
     groundingKnown: boolean
 }
 
+/**
+ * The latest analysis per asker and target snapshot. Holding only the latest
+ * keeps an edited response from accumulating one analysis per version, and
+ * keying on the asker keeps two responses from sharing one because their
+ * keys happen to be equal. Both levels are weak, so the cache keeps neither
+ * an engine nor a snapshot alive.
+ */
 const analysisCache = new WeakMap<
-    TArgumentEngineSnapshot,
-    Map<string, TResponseAnalysis>
+    object,
+    WeakMap<
+        TArgumentEngineSnapshot,
+        { responseKey: string; analysis: TResponseAnalysis }
+    >
 >()
 
 /** The premise standing for "this link's content is false". */
@@ -217,13 +232,15 @@ function ground(set: TCombinedSet, groups: Map<string, TLinkGroup>): void {
 }
 
 function analysisFor(input: TResponseCheckInput): TResponseAnalysis {
-    const byResponse =
-        analysisCache.get(input.target) ?? new Map<string, TResponseAnalysis>()
-    analysisCache.set(input.target, byResponse)
-    const cached = byResponse.get(input.responseKey)
-    if (cached !== undefined) return cached
+    let byTarget = analysisCache.get(input.asker)
+    if (byTarget === undefined) {
+        byTarget = new WeakMap()
+        analysisCache.set(input.asker, byTarget)
+    }
+    const held = byTarget.get(input.target)
+    if (held?.responseKey === input.responseKey) return held.analysis
     const analysis = analyse(input)
-    byResponse.set(input.responseKey, analysis)
+    byTarget.set(input.target, { responseKey: input.responseKey, analysis })
     return analysis
 }
 

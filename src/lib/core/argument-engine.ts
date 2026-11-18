@@ -287,6 +287,10 @@ export class ArgumentEngine<
     private cachedReactiveSnapshot:
         | TReactiveSnapshot<TArg, TPremise, TExpr, TVar>
         | undefined
+    // Counts the changes `markDirty` has seen. Paired with the combined
+    // checksum it tells two versions of this argument apart even when their
+    // checksums are equal.
+    private revision = 0
 
     constructor(
         argument: TOptionalChecksum<TArg>,
@@ -1897,7 +1901,10 @@ export class ArgumentEngine<
      * by the engine's auto-normalization. It resolves the owning premise
      * internally, applies the patch in place, and marks the expression
      * dirty — callers cannot patch without marking (stale checksum) or mark
-     * without patching (no-op). A field whose value is `undefined` is
+     * without patching (no-op). The argument then treats the patch as a
+     * change like any other: its cached checksums are recomputed on the next
+     * read, its reactive snapshot is rebuilt for that premise, and its
+     * subscribers are notified. A field whose value is `undefined` is
      * **deleted** rather than assigned, so clearing one restores the shape and
      * the checksum the entity had before it was set.
      *
@@ -1918,6 +1925,15 @@ export class ArgumentEngine<
             )
         }
         pm.patchAndMarkExpression(expressionId, fields)
+        // The premise marks only itself, so the argument records the change
+        // as any other premise mutation does: the premise's checksums are
+        // brought up to date before anyone is told, then the argument's
+        // cached checksums and revision, its reactive snapshot, and its
+        // subscribers.
+        pm.flushChecksums()
+        this.markDirty()
+        this.reactiveDirty.premiseIds.add(pm.getId())
+        this.notifySubscribers()
     }
 
     /**
@@ -2638,6 +2654,7 @@ export class ArgumentEngine<
     }
 
     private markDirty(): void {
+        this.revision++
         this.checksumDirty = true
         this.cachedMetaChecksum = undefined
         this.cachedDescendantChecksum = undefined
@@ -3086,7 +3103,11 @@ export class ArgumentEngine<
         const argument = this.getArgument()
         return {
             problems,
-            responseKey: argument.combinedChecksum,
+            asker: this,
+            // The revision catches a change whose checksum happens to equal
+            // the previous one; the checksum catches a change that reached a
+            // premise without passing through `markDirty`.
+            responseKey: `${this.revision}:${argument.combinedChecksum}`,
             responseArgumentId: argument.id,
             responseArgumentVersion: argument.version,
             premises: this.listPremises()

@@ -233,8 +233,11 @@ Patches application-specific fields onto an expression across all premises,
 then marks the expression and its ancestors dirty so the next checksum flush
 recomputes from the patched values. Resolves the owning premise internally,
 applies the patch in place, and marks the expression dirty — callers cannot
-patch without marking (stale checksum) or mark without patching (no-op). Throws
-if `expressionId` is unknown.
+patch without marking (stale checksum) or mark without patching (no-op). The
+argument then treats the patch as a change like any other: its cached checksums
+are recomputed on the next read, its reactive snapshot (`getSnapshot`) is rebuilt
+for that premise, and its subscribers are notified. Throws if `expressionId` is
+unknown.
 
 A field whose value is `undefined` is **deleted** rather than assigned, so
 clearing one restores the shape and the checksum the entity had before it was
