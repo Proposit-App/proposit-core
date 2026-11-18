@@ -278,16 +278,24 @@ export function structuralFingerprint(
 
 /**
  * The position class, refined by what an answer on a link there carries.
+ * Every refinement splits one class in two, so two expressions in different
+ * position classes always get different labels.
+ *
  * Carrying an undercut strikes a premise for an operator nested in any other
  * premise but ignores one nested in the conclusion, so a nested expression is
- * split by whether its premise is the conclusion. The root of a derivation
- * premise that is the conclusion (which D-6 forbids, but evaluation still
- * runs) carries what a conclusion root carries, a rejected final step, where
- * any other derivation premise's root carries nothing, so it counts as a
- * conclusion root. (Below a derivation premise's root no finer split is
- * needed: its root is a variable, `implies` or `iff`, and those operators
- * occur only at a root, so an operator keeping its structure cannot move
- * between root and nested.)
+ * split by whether its premise is the conclusion (`nestedInConclusion`).
+ *
+ * The root of a derivation premise that is the conclusion (which D-6
+ * forbids, but evaluation still runs) carries a rejected final step, where
+ * any other derivation premise's root carries nothing, so it gets its own
+ * label, `derivationConclusionRoot`. It is not merged with `conclusionRoot`:
+ * that would hide a conclusion premise changing between freeform and
+ * derivation, which is a change of position class. (Below a derivation
+ * premise's root no finer split is needed: its root is a variable, `implies`
+ * or `iff`, and those operators occur only at a root, so an operator keeping
+ * its structure cannot move between root and nested.)
+ *
+ * The labels are compared, never stored or shown.
  *
  * @throws When the snapshot has no such expression.
  */
@@ -304,7 +312,7 @@ export function bindingPositionOf(
     if (positionClass === "inDerivation")
         return inConclusion &&
             isAtRoot(index, expressionOf(index, expressionId))
-            ? "conclusionRoot"
+            ? "derivationConclusionRoot"
             : "inDerivation"
     return inConclusion ? "nestedInConclusion" : "nested"
 }

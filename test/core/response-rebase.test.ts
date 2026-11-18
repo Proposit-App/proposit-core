@@ -548,6 +548,58 @@ describe("classifyBindings", () => {
             )
             expect(bindings[0]?.status).toBe("unchanged")
         })
+
+        // A conclusion root carries a rejected final step either way, but a
+        // freeform premise and a derivation premise are different position
+        // classes, so the change is still reported.
+        function withConclusionOfType(
+            lib: ClaimLibrary,
+            version: number,
+            isDerivation: boolean
+        ): TBuilt {
+            return build({
+                id: "x",
+                version,
+                lib,
+                conclusion: {
+                    tree: at(
+                        "deriving",
+                        implies(at("sources", and(v("S"), v("T"))), v("D"))
+                    ),
+                    ...(isDerivation ? { derivedClaim: "D" } : {}),
+                },
+                claimTypes: { S: "citation", T: "citation" },
+            })
+        }
+
+        it.each([
+            ["a freeform premise to a derivation premise", false, true],
+            ["a derivation premise to a freeform premise", true, false],
+        ])(
+            "the root of a conclusion that changes from %s",
+            (_, before, after) => {
+                const lib = newLib()
+                const x3 = withConclusionOfType(lib, 3, before)
+                const x4 = withConclusionOfType(lib, 4, after)
+                expect(x4.expr("deriving")).toBe(x3.expr("deriving"))
+                const y = build({
+                    id: "y",
+                    version: 1,
+                    lib,
+                    respondsTo: x3,
+                    premises: [not(s("deriving"))],
+                })
+                const { bindings } = classifyBindings(
+                    y.engine,
+                    x3.engine.snapshot(),
+                    x4.engine.snapshot()
+                )
+                expect(bindings[0]).toMatchObject({
+                    status: "changed",
+                    reasons: ["position"],
+                })
+            }
+        )
     })
 
     it("lists the premises reached through the removal of a premise that uses the variable", () => {

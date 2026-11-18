@@ -12,9 +12,14 @@
 - `classifyBindings` reports a link on a derivation premise's root as
   changed in `position` when that premise gains or loses the conclusion role
   between versions, since what an undercut there carries now changes with it.
-  `bindingPositionOf` (`src/lib/core/response/fingerprint.ts`) counts that
-  root as `conclusionRoot`; the public `positionClassOf` is unchanged and
-  still returns `inDerivation`.
+  `bindingPositionOf` (`src/lib/core/response/fingerprint.ts`) gives that
+  root its own internal label, `derivationConclusionRoot`, distinct from both
+  `conclusionRoot` and `inDerivation`, so a conclusion root whose premise
+  changes between freeform and derivation (same expression ids) is still
+  reported as changed in `position`. The public `positionClassOf` is
+  unchanged and still returns `inDerivation`. The `position` wording in
+  `TBindingChangeReason` and `docs/api-reference.md` now lists exactly when
+  it fires.
 
 Pinned by `test/core/response-carry.test.ts` ("a derivation premise that is
 the conclusion") and `test/core/response-rebase.test.ts`.
