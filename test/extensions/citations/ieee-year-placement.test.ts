@@ -96,11 +96,14 @@ describe("Dataset puts the date right after the author", () => {
     it.each([
         ["a year", "2024", "2024"],
         ["no date", undefined, "(n.d.)"],
-    ])("puts the date right after the title when there is no author, with %s", (_label, year, shown) => {
-        expect(rendered(dated(without(dataset, "authors"), year))).toBe(
-            `"Climate Data", ${shown}, Zenodo, ver. 2, doi: 10.5281/zenodo.12345. [Online]. Available: ${url}`
-        )
-    })
+    ])(
+        "puts the date right after the title when there is no author, with %s",
+        (_label, year, shown) => {
+            expect(rendered(dated(without(dataset, "authors"), year))).toBe(
+                `"Climate Data", ${shown}, Zenodo, ver. 2, doi: 10.5281/zenodo.12345. [Online]. Available: ${url}`
+            )
+        }
+    )
 
     it("treats an empty author list as no author", () => {
         expect(rendered({ ...dataset, authors: [], year: "2024" })).toMatch(
@@ -150,10 +153,13 @@ describe("the year segment of a parenthesised year", () => {
     it.each([
         ["Software", software],
         ["Course", course],
-    ])("%s keeps the bare date as its text, and (n.d.) when undated", (_type, reference) => {
-        expect(yearText(dated(reference, "2024"))).toBe("2024")
-        expect(yearText(dated(reference, undefined))).toBe("(n.d.)")
-    })
+    ])(
+        "%s keeps the bare date as its text, and (n.d.) when undated",
+        (_type, reference) => {
+            expect(yearText(dated(reference, "2024"))).toBe("2024")
+            expect(yearText(dated(reference, undefined))).toBe("(n.d.)")
+        }
+    )
 
     it.each([
         ["Dataset", dataset],
