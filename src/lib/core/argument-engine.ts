@@ -287,6 +287,10 @@ export class ArgumentEngine<
     private cachedReactiveSnapshot:
         | TReactiveSnapshot<TArg, TPremise, TExpr, TVar>
         | undefined
+    // Counts the changes `markDirty` has seen. Paired with the combined
+    // checksum it tells two versions of this argument apart even when their
+    // checksums are equal.
+    private revision = 0
 
     constructor(
         argument: TOptionalChecksum<TArg>,
@@ -2638,6 +2642,7 @@ export class ArgumentEngine<
     }
 
     private markDirty(): void {
+        this.revision++
         this.checksumDirty = true
         this.cachedMetaChecksum = undefined
         this.cachedDescendantChecksum = undefined
@@ -3086,7 +3091,11 @@ export class ArgumentEngine<
         const argument = this.getArgument()
         return {
             problems,
-            responseKey: argument.combinedChecksum,
+            asker: this,
+            // The revision catches a change whose checksum happens to equal
+            // the previous one; the checksum catches a change that reached a
+            // premise without passing through `markDirty`.
+            responseKey: `${this.revision}:${argument.combinedChecksum}`,
             responseArgumentId: argument.id,
             responseArgumentVersion: argument.version,
             premises: this.listPremises()

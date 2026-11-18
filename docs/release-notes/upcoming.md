@@ -1,0 +1,13 @@
+# Upcoming release notes
+
+## Fixed
+
+- **Each response's link checks are its own.** `checkLink` and
+  `checkResponseCoherent` could hand one response the results computed for a
+  different response checked against the same snapshot, when the two
+  responses' checksums happened to be equal; the second then reported wrong
+  statuses or threw for one of its own links. Results are now kept per
+  response.
+- **Editing a response no longer grows memory.** Holding one snapshot of the
+  argument answered while a response is edited and re-checked used to keep
+  the results for every version checked. Only the latest are kept now.
