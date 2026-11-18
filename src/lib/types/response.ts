@@ -160,7 +160,8 @@ export type TLinkElement =
  *
  * - `freeformRoot`: the root of a premise that is neither the conclusion nor
  *   a derivation premise.
- * - `conclusionRoot`: the root of the conclusion premise.
+ * - `conclusionRoot`: the root of the conclusion premise, when that is not a
+ *   derivation premise.
  * - `nested`: below the root of a premise that is not a derivation premise.
  * - `inDerivation`: anywhere in a derivation premise.
  */
@@ -176,7 +177,13 @@ export type TPositionClass =
  * - `content`: the bound expression's structure differs, or something it
  *   references in another argument differs between the two versions it is
  *   pinned to.
- * - `position`: the bound expression's position class differs.
+ * - `position`: the bound expression's position differs, in exactly one of
+ *   three ways: its position class (see {@link TPositionClass}) differs; it
+ *   is `nested` in both versions and its premise is the conclusion in one but
+ *   not the other; or it is `inDerivation` in both versions and it is the
+ *   root operator of that derivation premise while the premise is the
+ *   conclusion in one version but not the other. Each changes what an answer on a link to
+ *   the expression carries.
  * - `outsideReferenceRepinned`: something the bound expression references in
  *   another argument is pinned to a different version, and the snapshots
  *   needed to compare the two versions were not supplied.
@@ -281,7 +288,9 @@ export type TLinkAnswer = "agree" | "disagree"
  * - `ignoredInConclusion`: an undercut of an operator below the conclusion's
  *   root, which evaluation ignores.
  * - `derivationOperator`: an undercut in a derivation premise, which
- *   evaluation ignores.
+ *   evaluation ignores. The root of a derivation premise that is the
+ *   conclusion is the exception: evaluation reads a rejection there, so it
+ *   carries.
  * - `linkStep`: an inference link on another response's link, which has no
  *   step to dispute.
  * - `noLinkReached`: answering another response, the link fixes nothing any

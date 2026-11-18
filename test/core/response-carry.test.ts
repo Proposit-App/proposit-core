@@ -219,7 +219,7 @@ describe("decomposing a statement into fixed column values", () => {
 // ---------------------------------------------------------------------------
 
 interface TCarrySetUp {
-    conclusion?: TNode
+    conclusion?: TNode | TPremiseSpec
     premises?: (TNode | TPremiseSpec)[]
     response: TPremiseSpec[]
     answers: Record<string, TLinkAnswer>
@@ -482,7 +482,7 @@ describe("carrying an inference link into a standard argument", () => {
     const step = (
         premises: (TNode | TPremiseSpec)[],
         link: TNode,
-        conclusion: TNode = v("C"),
+        conclusion: TNode | TPremiseSpec = v("C"),
         claimTypes?: Record<string, TCoreClaimType>
     ) =>
         carryOne({
@@ -666,6 +666,65 @@ describe("carrying an inference link into a standard argument", () => {
             { S: "citation" }
         )
         expect(notCarried("L")?.reason).toBe("derivationOperator")
+    })
+
+    // D-6 forbids a derivation premise as the conclusion, but D-6 is a
+    // Derivable-tier rule, so such an argument still evaluates, and
+    // evaluation reads a rejection of its root as withholding the final
+    // inference.
+    describe("a derivation premise that is the conclusion", () => {
+        const derivedConclusion = (tree: TNode) =>
+            labelled("conclusion", tree, "D")
+
+        it("undercutting its root rejects the conclusion step, as evaluation does", () => {
+            const { t, carried, notCarried, evaluateWith } = step(
+                [v("M")],
+                not(s("op")),
+                derivedConclusion(at("op", implies(v("S"), v("D")))),
+                { S: "citation" }
+            )
+            const direct = t.engine.evaluate({
+                variables: {},
+                operatorAssignments: { [t.expr("op")]: "rejected" },
+            })
+            expect(direct.conclusionInferenceRejected).toBe(true)
+            expect(notCarried("L")).toBeUndefined()
+            expect(carried().operatorAssignments).toEqual({
+                [t.expr("op")]: "rejected",
+            })
+            expect(evaluateWith().conclusionInferenceRejected).toBe(true)
+        })
+
+        it("undercutting an operator below its root is not carried, and evaluation ignores it too", () => {
+            const { t, carried, notCarried } = step(
+                [v("M")],
+                not(s("op")),
+                derivedConclusion(
+                    implies(at("op", and(v("S"), v("T"))), v("D"))
+                ),
+                { S: "citation", T: "citation" }
+            )
+            expect(notCarried("L")?.reason).toBe("derivationOperator")
+            expect(carried().operatorAssignments).toEqual({})
+            const direct = t.engine.evaluate({
+                variables: {},
+                operatorAssignments: { [t.expr("op")]: "rejected" },
+            })
+            expect(direct.conclusionInferenceRejected).toBeUndefined()
+            expect(direct.struckPremiseIds ?? []).toEqual([])
+        })
+
+        it("reinforcing its root accepts the conclusion step", () => {
+            const { t, carried } = step(
+                [v("M")],
+                s("op"),
+                derivedConclusion(at("op", implies(v("S"), v("D")))),
+                { S: "citation" }
+            )
+            expect(carried().operatorAssignments).toEqual({
+                [t.expr("op")]: "accepted",
+            })
+        })
     })
 })
 

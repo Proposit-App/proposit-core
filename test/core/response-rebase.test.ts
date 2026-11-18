@@ -470,6 +470,176 @@ describe("classifyBindings", () => {
             )
             expect(bindings[0]?.status).toBe("unchanged")
         })
+
+        // An undercut of a derivation premise's root carries nothing, but
+        // once that premise is the conclusion it rejects the final step.
+        function withDerivationConclusion(
+            lib: ClaimLibrary,
+            version: number,
+            isConclusion: boolean
+        ): TBuilt {
+            const built = build({
+                id: "x",
+                version,
+                lib,
+                conclusion: at("c", v("C")),
+                premises: [
+                    labelled(
+                        "d",
+                        at(
+                            "deriving",
+                            implies(at("sources", and(v("S"), v("T"))), v("D"))
+                        ),
+                        "D"
+                    ),
+                ],
+                claimTypes: { S: "citation", T: "citation" },
+            })
+            if (isConclusion)
+                built.engine.setConclusionPremise(built.premise("d"))
+            return built
+        }
+
+        it.each([
+            ["into", false, true],
+            ["out of", true, false],
+        ])(
+            "the root of a derivation premise that moves %s the conclusion role",
+            (_, before, after) => {
+                const lib = newLib()
+                const x3 = withDerivationConclusion(lib, 3, before)
+                const x4 = withDerivationConclusion(lib, 4, after)
+                const y = build({
+                    id: "y",
+                    version: 1,
+                    lib,
+                    respondsTo: x3,
+                    premises: [not(s("deriving"))],
+                })
+                const { bindings } = classifyBindings(
+                    y.engine,
+                    x3.engine.snapshot(),
+                    x4.engine.snapshot()
+                )
+                expect(bindings[0]).toMatchObject({
+                    status: "changed",
+                    reasons: ["position"],
+                })
+            }
+        )
+
+        // Below a derivation premise's root an undercut carries nothing
+        // whether or not the premise is the conclusion.
+        it("an operator below the root of a derivation premise that moves into the conclusion role is unchanged", () => {
+            const lib = newLib()
+            const x3 = withDerivationConclusion(lib, 3, false)
+            const x4 = withDerivationConclusion(lib, 4, true)
+            const y = build({
+                id: "y",
+                version: 1,
+                lib,
+                respondsTo: x3,
+                premises: [not(s("sources"))],
+            })
+            const { bindings } = classifyBindings(
+                y.engine,
+                x3.engine.snapshot(),
+                x4.engine.snapshot()
+            )
+            expect(bindings[0]?.status).toBe("unchanged")
+        })
+
+        // A conclusion root carries a rejected final step either way, but a
+        // freeform premise and a derivation premise are different position
+        // classes, so the change is still reported.
+        function withConclusionOfType(
+            lib: ClaimLibrary,
+            version: number,
+            isDerivation: boolean
+        ): TBuilt {
+            return build({
+                id: "x",
+                version,
+                lib,
+                conclusion: {
+                    tree: at(
+                        "deriving",
+                        implies(at("sources", and(v("S"), v("T"))), v("D"))
+                    ),
+                    ...(isDerivation ? { derivedClaim: "D" } : {}),
+                },
+                claimTypes: { S: "citation", T: "citation" },
+            })
+        }
+
+        it.each([
+            ["a freeform premise to a derivation premise", false, true],
+            ["a derivation premise to a freeform premise", true, false],
+        ])(
+            "the root of a conclusion that changes from %s",
+            (_, before, after) => {
+                const lib = newLib()
+                const x3 = withConclusionOfType(lib, 3, before)
+                const x4 = withConclusionOfType(lib, 4, after)
+                expect(x4.expr("deriving")).toBe(x3.expr("deriving"))
+                const y = build({
+                    id: "y",
+                    version: 1,
+                    lib,
+                    respondsTo: x3,
+                    premises: [not(s("deriving"))],
+                })
+                const { bindings } = classifyBindings(
+                    y.engine,
+                    x3.engine.snapshot(),
+                    x4.engine.snapshot()
+                )
+                expect(bindings[0]).toMatchObject({
+                    status: "changed",
+                    reasons: ["position"],
+                })
+            }
+        )
+
+        // Only an operator at the root of a derivation conclusion carries a
+        // rejected final step. A variable there carries the same statement
+        // wherever it sits in the premise, so gaining sources above it is no
+        // change of position.
+        it("a variable at the root of a derivation conclusion that gains sources above it is unchanged", () => {
+            const lib = newLib()
+            const q = (): TNode => withId("x-q", at("q", v("Q")))
+            const x3 = build({
+                id: "x",
+                version: 3,
+                lib,
+                conclusion: { tree: q(), derivedClaim: "Q" },
+                claimTypes: { S: "citation", T: "citation" },
+            })
+            const x4 = build({
+                id: "x",
+                version: 4,
+                lib,
+                conclusion: {
+                    tree: implies(and(v("S"), v("T")), q()),
+                    derivedClaim: "Q",
+                },
+                claimTypes: { S: "citation", T: "citation" },
+            })
+            expect(x4.expr("q")).toBe(x3.expr("q"))
+            const y = build({
+                id: "y",
+                version: 1,
+                lib,
+                respondsTo: x3,
+                premises: [x("q")],
+            })
+            const { bindings } = classifyBindings(
+                y.engine,
+                x3.engine.snapshot(),
+                x4.engine.snapshot()
+            )
+            expect(bindings[0]?.status).toBe("unchanged")
+        })
     })
 
     it("lists the premises reached through the removal of a premise that uses the variable", () => {

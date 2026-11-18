@@ -277,13 +277,27 @@ export function structuralFingerprint(
 }
 
 /**
- * The position class, refined by whether a nested expression sits in the
- * conclusion premise. Carrying an undercut strikes a premise for an operator
- * nested in any other premise but ignores one nested in the conclusion, so
- * two places with the same class can still mean different things to a link.
- * (Inside a derivation premise no finer split is needed: its root is a
- * variable, `implies` or `iff`, and those operators occur only at a root, so
- * an operator keeping its structure cannot move between root and nested.)
+ * The position class, refined by what an answer on a link there carries.
+ * Every refinement splits one class in two, so two expressions in different
+ * position classes always get different labels.
+ *
+ * Carrying an undercut strikes a premise for an operator nested in any other
+ * premise but ignores one nested in the conclusion, so a nested expression is
+ * split by whether its premise is the conclusion (`nestedInConclusion`).
+ *
+ * The root operator of a derivation premise that is the conclusion (which
+ * D-6 forbids, but evaluation still runs) carries a rejected final step,
+ * where any other derivation premise's root carries nothing, so it gets its
+ * own label, `derivationConclusionRoot`. A variable or formula node at that
+ * root keeps `inDerivation`: an answer on it carries the same thing wherever
+ * it sits in the premise. The label is not merged with `conclusionRoot`:
+ * that would hide a conclusion premise changing between freeform and
+ * derivation, which is a change of position class. (Below a derivation
+ * premise's root no finer split is needed: its root is a variable, `implies`
+ * or `iff`, and those operators occur only at a root, so an operator keeping
+ * its structure cannot move between root and nested.)
+ *
+ * The labels are compared, never stored or shown.
  *
  * @throws When the snapshot has no such expression.
  */
@@ -292,18 +306,24 @@ export function bindingPositionOf(
     expressionId: string
 ): string {
     const positionClass = positionClassOf(snapshot, expressionId)
-    if (positionClass !== "nested") return positionClass
+    if (positionClass !== "nested" && positionClass !== "inDerivation")
+        return positionClass
     const index = indexOf(snapshot)
     const premise = index.premiseOfExpression.get(expressionId)!
-    return premise.id === index.conclusionPremiseId
-        ? "nestedInConclusion"
-        : "nested"
+    const inConclusion = premise.id === index.conclusionPremiseId
+    if (positionClass === "inDerivation") {
+        const expr = expressionOf(index, expressionId)
+        return inConclusion && expr.type === "operator" && isAtRoot(index, expr)
+            ? "derivationConclusionRoot"
+            : "inDerivation"
+    }
+    return inConclusion ? "nestedInConclusion" : "nested"
 }
 
 /**
  * Where an expression sits in its argument: the root of a freeform premise,
- * the root of the conclusion premise, below a premise root, or anywhere in a
- * derivation premise.
+ * the root of the conclusion premise when that is not a derivation premise,
+ * below a premise root, or anywhere in a derivation premise.
  *
  * @throws When the snapshot has no such expression.
  */

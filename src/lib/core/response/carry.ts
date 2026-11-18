@@ -252,8 +252,15 @@ function carryInference(
             values: [{ kind: "operator", id: expr.id, value: "accepted" }],
         }
     }
-    // Evaluation ignores a rejection inside a derivation premise, and one
-    // below the conclusion's root.
+    // A rejection of the conclusion's root withholds the final step, whatever
+    // type the conclusion premise has: evaluation reads it even when that
+    // premise is a derivation premise, which D-6 forbids but does not stop
+    // evaluating. Evaluation ignores any other rejection inside a derivation
+    // premise, and one below the conclusion's root.
+    if (inConclusion && atRoot)
+        return {
+            values: [{ kind: "operator", id: expr.id, value: "rejected" }],
+        }
     if (inDerivation) return { reason: "derivationOperator" }
     if (inConclusion && !atRoot) return { reason: "ignoredInConclusion" }
     return { values: [{ kind: "operator", id: expr.id, value: "rejected" }] }
