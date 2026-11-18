@@ -161,6 +161,26 @@ function resolveSource(
     }
 }
 
+// The text a separator contributes after `previous`. A "." or ". " separator
+// drops its period when the text before it already ends in one, so an author
+// "A. Brown Jr." or "A. N0 et al." is followed by "Jr. MyApp", never
+// "Jr.. MyApp". The rule stays narrow on purpose: it applies only to those two
+// separators, and never after an ellipsis, a URL or a DOI, whose final period
+// belongs to the text rather than ending the element.
+function periodSeparatorAfter(
+    previous: TCitationSegment | undefined,
+    text: string
+): string {
+    if (text !== "." && text !== ". ") return text
+    if (previous === undefined || previous.role === "separator") return text
+    if (previous.role === "url" || previous.role === "doi") return text
+    if (previous.style === "link") return text
+    if (!previous.text.endsWith(".") || previous.text.endsWith("..")) {
+        return text
+    }
+    return text.slice(1)
+}
+
 function emitInstructions(
     ref: Record<string, unknown>,
     instructions: TSegmentInstruction[],
@@ -168,9 +188,11 @@ function emitInstructions(
 ): void {
     for (const instr of instructions) {
         switch (instr.type) {
-            case "separator":
-                segs.push({ text: instr.text, role: "separator" })
+            case "separator": {
+                const text = periodSeparatorAfter(segs.at(-1), instr.text)
+                if (text !== "") segs.push({ text, role: "separator" })
                 break
+            }
             case "segment": {
                 const seg: TCitationSegment = {
                     text: resolveSource(ref, instr),

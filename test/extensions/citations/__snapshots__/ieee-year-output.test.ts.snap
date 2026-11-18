@@ -1,6 +1,6 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
-exports[`citations dated by a four-digit year > Book renders as it did 1`] = `
+exports[`citations dated by a four-digit year > Book matches its recorded rendering 1`] = `
 [
   {
     "role": "authors",
@@ -39,7 +39,7 @@ exports[`citations dated by a four-digit year > Book renders as it did 1`] = `
 ]
 `;
 
-exports[`citations dated by a four-digit year > BookChapter renders as it did 1`] = `
+exports[`citations dated by a four-digit year > BookChapter matches its recorded rendering 1`] = `
 [
   {
     "role": "authors",
@@ -95,7 +95,7 @@ exports[`citations dated by a four-digit year > BookChapter renders as it did 1`
 ]
 `;
 
-exports[`citations dated by a four-digit year > Course renders as it did 1`] = `
+exports[`citations dated by a four-digit year > Course matches its recorded rendering 1`] = `
 [
   {
     "role": "authors",
@@ -150,7 +150,7 @@ exports[`citations dated by a four-digit year > Course renders as it did 1`] = `
 ]
 `;
 
-exports[`citations dated by a four-digit year > Dataset renders as it did 1`] = `
+exports[`citations dated by a four-digit year > Dataset matches its recorded rendering 1`] = `
 [
   {
     "role": "title",
@@ -197,7 +197,7 @@ exports[`citations dated by a four-digit year > Dataset renders as it did 1`] = 
 ]
 `;
 
-exports[`citations dated by a four-digit year > Datasheet renders as it did 1`] = `
+exports[`citations dated by a four-digit year > Datasheet matches its recorded rendering 1`] = `
 [
   {
     "role": "title",
@@ -244,7 +244,7 @@ exports[`citations dated by a four-digit year > Datasheet renders as it did 1`] 
 ]
 `;
 
-exports[`citations dated by a four-digit year > Dictionary renders as it did 1`] = `
+exports[`citations dated by a four-digit year > Dictionary matches its recorded rendering 1`] = `
 [
   {
     "role": "title",
@@ -274,7 +274,7 @@ exports[`citations dated by a four-digit year > Dictionary renders as it did 1`]
 ]
 `;
 
-exports[`citations dated by a four-digit year > Encyclopedia renders as it did 1`] = `
+exports[`citations dated by a four-digit year > Encyclopedia matches its recorded rendering 1`] = `
 [
   {
     "role": "title",
@@ -304,7 +304,7 @@ exports[`citations dated by a four-digit year > Encyclopedia renders as it did 1
 ]
 `;
 
-exports[`citations dated by a four-digit year > Handbook renders as it did 1`] = `
+exports[`citations dated by a four-digit year > Handbook matches its recorded rendering 1`] = `
 [
   {
     "role": "title",
@@ -342,7 +342,7 @@ exports[`citations dated by a four-digit year > Handbook renders as it did 1`] =
 ]
 `;
 
-exports[`citations dated by a four-digit year > JournalArticle renders as it did 1`] = `
+exports[`citations dated by a four-digit year > JournalArticle matches its recorded rendering 1`] = `
 [
   {
     "role": "authors",
@@ -390,7 +390,7 @@ exports[`citations dated by a four-digit year > JournalArticle renders as it did
 ]
 `;
 
-exports[`citations dated by a four-digit year > MagazineArticle renders as it did 1`] = `
+exports[`citations dated by a four-digit year > MagazineArticle matches its recorded rendering 1`] = `
 [
   {
     "role": "authors",
@@ -430,7 +430,7 @@ exports[`citations dated by a four-digit year > MagazineArticle renders as it di
 ]
 `;
 
-exports[`citations dated by a four-digit year > Preprint renders as it did 1`] = `
+exports[`citations dated by a four-digit year > Preprint matches its recorded rendering 1`] = `
 [
   {
     "role": "authors",
@@ -479,7 +479,7 @@ exports[`citations dated by a four-digit year > Preprint renders as it did 1`] =
 ]
 `;
 
-exports[`citations dated by a four-digit year > ProductManual renders as it did 1`] = `
+exports[`citations dated by a four-digit year > ProductManual matches its recorded rendering 1`] = `
 [
   {
     "role": "title",
@@ -517,7 +517,7 @@ exports[`citations dated by a four-digit year > ProductManual renders as it did 
 ]
 `;
 
-exports[`citations dated by a four-digit year > Software renders as it did 1`] = `
+exports[`citations dated by a four-digit year > Software matches its recorded rendering 1`] = `
 [
   {
     "role": "title",
@@ -556,7 +556,7 @@ exports[`citations dated by a four-digit year > Software renders as it did 1`] =
 ]
 `;
 
-exports[`citations dated by a four-digit year > TechnicalReport renders as it did 1`] = `
+exports[`citations dated by a four-digit year > TechnicalReport matches its recorded rendering 1`] = `
 [
   {
     "role": "authors",
@@ -615,7 +615,7 @@ exports[`citations dated by a four-digit year > TechnicalReport renders as it di
 ]
 `;
 
-exports[`citations dated by a four-digit year > Thesis renders as it did 1`] = `
+exports[`citations dated by a four-digit year > Thesis matches its recorded rendering 1`] = `
 [
   {
     "role": "authors",

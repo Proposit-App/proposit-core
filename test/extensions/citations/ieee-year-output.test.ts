@@ -29,7 +29,7 @@ const YEAR_TYPES = [
 describe("citations dated by a four-digit year", () => {
     const references = oneOfEachType()
 
-    it.each(YEAR_TYPES)("%s renders as it did", (type) => {
+    it.each(YEAR_TYPES)("%s matches its recorded rendering", (type) => {
         const reference = references.find((r) => r.type === type)
         expect(reference).toBeDefined()
         expect(formatCitationParts(reference!).segments).toMatchSnapshot()

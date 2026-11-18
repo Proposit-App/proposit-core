@@ -23,3 +23,13 @@
     `DATASET_TEMPLATE`, `SOFTWARE_TEMPLATE` and `COURSE_TEMPLATE` have a new
     shape to match. Citations you stored as rendered text keep their old form
     until you render them again. No schema changes.
+
+## Fixed
+
+- **No more doubled periods in IEEE citations.** Where an author's name ends
+  in a period, as with a "Jr." suffix or a long list cut to "et al.", the
+  formatter used to add a second one: `A. N0 et al.. Doc. …` for an online
+  document. It now renders `A. N0 et al. Doc. …`, and the same holds for every
+  reference type, including a term or title that ends in a period before the
+  closing period. A URL, a DOI, or text ending in an ellipsis keeps the period
+  that follows it.

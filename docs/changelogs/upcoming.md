@@ -22,3 +22,15 @@
   year-output snapshot is re-pinned for Dataset, Software and Course; the
   undated-rendering check in `ieee-calendar-dates.test.ts` now expects the
   brackets of a parenthesised year to collapse into `(n.d.)`.
+
+## Fixed
+
+- IEEE `buildSegments` (`src/extensions/citations/ieee/segment-builder.ts`):
+  a `.` or `. ` separator drops its period when the segment before it already
+  ends in `.`, so `A. Brown Jr.. MyApp` and `A. N0 et al.. Doc` (the latter
+  already rendered by `ONLINE_DOCUMENT_TEMPLATE`) become `Jr. MyApp` and
+  `et al. Doc`. The rule applies to every template, and leaves the period in
+  place after a segment with role `url` or `doi`, style `link`, or text ending
+  in `..` (an ellipsis). No existing snapshot changed. Tests: new
+  `test/extensions/citations/ieee-terminal-periods.test.ts`; the year-output
+  test is retitled "matches its recorded rendering".
