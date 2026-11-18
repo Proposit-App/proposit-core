@@ -34,7 +34,7 @@ import {
 import { createScribePipeline } from "../../src/extensions/pipelines/ingestion/scribe/index.js"
 import { basicsExtension } from "../../src/extensions/pipelines/base/index.js"
 import type { TExecuteTurnDeps } from "../../src/lib/conversation/turn.js"
-import type { TPipelineEvent } from "../../src/lib/pipelines/types.js"
+import type { TPipelineEvent, TStage } from "../../src/lib/pipelines/types.js"
 import {
     createMockLlmProvider,
     makeTransientError,
@@ -726,6 +726,7 @@ describe("turns and the chain they build", () => {
     function scriptedProvider(script: {
         fail?: (call: TCall, index: number) => boolean
         hold?: Promise<void>
+        invalid?: (call: TCall, index: number) => boolean
     }) {
         const calls: TCall[] = []
         const llm: TLlmProvider = {
@@ -739,7 +740,9 @@ describe("turns and the chain they build", () => {
                 if (script.fail?.(call, index) === true)
                     throw makeTransientError("connection reset")
                 return {
-                    output: mockOutput() as T,
+                    output: (script.invalid?.(call, index) === true
+                        ? { notAnArgument: true }
+                        : mockOutput()) as T,
                     tokenUsage: mockTokenUsage(),
                     rawResponseId: `resp-${String(index)}`,
                 }
@@ -779,6 +782,137 @@ describe("turns and the chain they build", () => {
             "from A",
             "from B",
             "from A",
+        ])
+    })
+
+    it("a retry after a schema failure sends the caller's message with the retry note added", async () => {
+        const { llm, calls } = scriptedProvider({
+            invalid: (_, index) => index === 0,
+        })
+        const result = await executeTurn(
+            stage(),
+            { userMessage: "from the caller" },
+            { llm }
+        )
+        expect(result.output).not.toBeNull()
+        expect(calls).toHaveLength(2)
+        expect(calls[0].userMessage).toBe("from the caller")
+        expect(calls[1].userMessage).toMatch(
+            /^from the caller\n\nYour previous response failed schema validation: .+\. Please retry conforming to the schema\.$/s
+        )
+    })
+
+    it("each attempt's request and call events show the message actually sent", async () => {
+        const { llm, calls } = scriptedProvider({
+            invalid: (_, index) => index === 0,
+        })
+        const events: TPipelineEvent[] = []
+        await createConversation({
+            llm,
+            onEvent: (event) => events.push(event),
+        }).turn(stage(), { userMessage: "from the caller" })
+        const sent = calls.map((call) => call.userMessage)
+        const requested = events.flatMap((event) =>
+            event.kind === "stage:llm-request"
+                ? [{ attempt: event.attempt, user: event.prompts.user }]
+                : []
+        )
+        const answered = events.flatMap((event) =>
+            event.kind === "stage:llm-call"
+                ? [{ attempt: event.attempt, user: event.prompts.user }]
+                : []
+        )
+        const expected = sent.map((user, index) => ({
+            attempt: index + 1,
+            user,
+        }))
+        expect(sent).toHaveLength(2)
+        expect(requested).toEqual(expected)
+        expect(answered).toEqual(expected)
+    })
+
+    it("carries the stage's retry settings and output check, adding one note per retry", async () => {
+        const { llm, calls } = scriptedProvider({
+            invalid: (_, index) => index === 0,
+        })
+        let checks = 0
+        const checked = llmStage({
+            id: "chat",
+            dependsOn: [],
+            outputSchema: ParsedArgumentResponseSchema,
+            model: "gpt-5.5",
+            buildPrompt: () => ({ system: "Chat", user: "" }),
+            retry: { backoffMs: 0, maxAttempts: 3, maxAppendedErrorBytes: 40 },
+            checkOutput: () => {
+                checks += 1
+                return checks === 1
+                    ? { code: "TOO_VAGUE", message: "Too vague." }
+                    : undefined
+            },
+        })
+        const result = await executeTurn(
+            checked,
+            { userMessage: "from the caller" },
+            { llm }
+        )
+        expect(result.output).not.toBeNull()
+        expect(calls.map((call) => call.userMessage)).toEqual([
+            "from the caller",
+            expect.stringMatching(
+                /^from the caller\n\nYour previous response failed schema validation: .{28}…<truncated>\. Please retry conforming to the schema\.$/s
+            ),
+            "from the caller\n\nYour previous response failed schema validation: Too vague. Please retry conforming to the schema.",
+        ])
+    })
+
+    it("keeps each turn's retry note on its own message when turns share a stage and run at once", async () => {
+        const { llm, calls } = scriptedProvider({
+            invalid: (call) =>
+                call.userMessage.startsWith("from") &&
+                !call.userMessage.includes("\n"),
+        })
+        const shared = stage()
+        await Promise.all([
+            executeTurn(shared, { userMessage: "from A" }, { llm }),
+            executeTurn(shared, { userMessage: "from B" }, { llm }),
+        ])
+        const sent = calls.map((call) => call.userMessage)
+        expect(sent).toHaveLength(4)
+        for (const caller of ["from A", "from B"]) {
+            expect(sent.filter((message) => message === caller)).toHaveLength(1)
+            expect(
+                sent.filter((message) =>
+                    message.startsWith(
+                        `${caller}\n\nYour previous response failed schema validation: `
+                    )
+                )
+            ).toHaveLength(1)
+        }
+    })
+
+    it("sends the caller's message for a stage that calls the provider itself", async () => {
+        const { llm, calls } = scriptedProvider({})
+        const handWritten: TStage<unknown> = {
+            id: "hand-written",
+            dependsOn: [],
+            outputSchema: ParsedArgumentResponseSchema,
+            run: async (ctx) =>
+                (
+                    await ctx.llm.respond({
+                        model: "gpt-5.5",
+                        systemPrompt: "Chat",
+                        userMessage: "built by the stage",
+                        outputSchema: ParsedArgumentResponseSchema,
+                    })
+                ).output,
+        }
+        await executeTurn(
+            handWritten,
+            { userMessage: "from the caller" },
+            { llm }
+        )
+        expect(calls.map((call) => call.userMessage)).toEqual([
+            "from the caller",
         ])
     })
 
