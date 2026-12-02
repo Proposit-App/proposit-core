@@ -1,6 +1,6 @@
 tcw-version: 4.1.0
 title: The reactive snapshot keeps stale argument checksums after a premise changes
-stage: review
+stage: implement
 priority: medium
 effort: low
 complexity: low
