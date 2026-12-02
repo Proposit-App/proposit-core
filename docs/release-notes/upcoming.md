@@ -26,12 +26,20 @@
   output-token limit or withheld by the content filter, a failed response, a
   bad or unknown function call, or too many tool rounds), the error it throws
   now has a `tokenUsage` property with the usage of the call so far, and the
-  pipeline counts it. The classes affected are `TransientLlmError`,
-  `SchemaValidationLlmError`, `NonRetryableLlmError` (and so
-  `ResponseNotFoundError`) and `ToolLoopExhaustedError` from the OpenAI
-  extension, and `SchemaValidationLlmError` from the chat-completions
-  extension. The property is absent when no response arrived. A provider of
-  your own can attach `tokenUsage` the same way.
+  pipeline counts it. The same goes for the OpenAI provider's function-tool
+  loop when a later round fails to arrive at all (a server or rate-limit
+  error, a refused request, a dropped connection or a stream that ends
+  early): the error carries the usage of the earlier rounds, which were
+  billed. The classes affected are every error class of the OpenAI
+  extension (`TransientLlmError`, `RateLimitLlmError`,
+  `QuotaExhaustedLlmError`, `SchemaValidationLlmError`,
+  `NonRetryableLlmError` and so `ResponseNotFoundError`, and
+  `ToolLoopExhaustedError`), and `SchemaValidationLlmError` from the
+  chat-completions extension. The property is absent when nothing was billed
+  before the error. One case still reports nothing: when the caller cancels
+  a function-tool call in a later round, the cancellation error is passed on
+  unchanged, so the earlier rounds' usage is not counted. A provider of your
+  own can attach `tokenUsage` the same way.
 
 ## Fixed
 

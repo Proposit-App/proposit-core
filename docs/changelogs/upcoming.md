@@ -13,13 +13,17 @@
   builder (`test/evaluation/fixtures.ts`) gains `extraVariables`, which binds
   a further variable to an existing claim, optionally at a later claim
   version.
-- Optional `tokenUsage` constructor argument and property on the OpenAI
-  extension's `TransientLlmError`, `SchemaValidationLlmError`,
-  `NonRetryableLlmError` and `ToolLoopExhaustedError`, and on the
+- Optional `tokenUsage` constructor argument and property on every OpenAI
+  extension error class (`TransientLlmError`, `RateLimitLlmError`,
+  `QuotaExhaustedLlmError`, `SchemaValidationLlmError`,
+  `NonRetryableLlmError`, `ToolLoopExhaustedError`), and on the
   chat-completions `SchemaValidationLlmError`; declared with `declare` and
   set only when given, so it is absent otherwise. Passed at every throw after
   a response arrived (`src/extensions/openai/provider.ts`, the cumulative
-  `lastUsage`; `src/extensions/chat-completions/provider.ts`).
+  `lastUsage`; `src/extensions/chat-completions/provider.ts`). In the OpenAI
+  function-tool loop, an error thrown by `fetchResponseEnvelope` in round 2
+  or later gets the earlier rounds' usage added (`addEarlierRoundsUsage`,
+  module-private); an abort error is passed on unchanged and carries none.
   `safeParseJson` (`src/extensions/openai/openai-parsing.ts`) takes an
   optional usage for the error it throws.
 - `TLlmProvider` documents the `tokenUsage`-on-error contract.
@@ -34,7 +38,9 @@
   as `respond` resolves, before the schema and `checkOutput` check, and at the
   top of its catch branch adds the `tokenUsage` a thrown error carries
   (`usageCarriedBy`, checked with `Value.Check(LlmTokenUsageSchema)`), before
-  the abort check.
+  the abort check. A returned response's usage goes through the same check
+  (`wellFormedUsage`), so a provider that returns none or a malformed one
+  leaves the total as it was rather than making it `NaN`.
 - The token side channel sums instead of replacing: `stashTokenUsage` is
   renamed `addStashedTokenUsage` (`src/lib/pipelines/stage-primitives.ts`,
   package-internal) and adds `input`, `output` and, when either side has it,
