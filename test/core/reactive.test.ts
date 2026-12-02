@@ -672,3 +672,40 @@ describe("getSnapshot argument entry follows every edit", () => {
         expect(engine.getSnapshot().argument).toEqual(engine.getArgument())
     })
 })
+
+describe("getSnapshot argument entry keeps its identity when unchanged", () => {
+    it("keeps the argument object when an edit leaves it unchanged", () => {
+        const engine = new ArgumentEngine(ARG, aLib(), {
+            behavior: "permissive",
+        })
+        const { result: premise } = engine.createPremise()
+        const before = engine.getSnapshot()
+
+        // A premise title is not a checksum field, so the argument's
+        // checksums do not move.
+        premise.setExtras({ title: "x" })
+
+        const after = engine.getSnapshot()
+        expect(after.premises[premise.getId()]).not.toBe(
+            before.premises[premise.getId()]
+        )
+        expect(after.argument).toBe(before.argument)
+    })
+
+    it("keeps a response's argument object when an edit leaves it unchanged", () => {
+        const engine = new ArgumentEngine(
+            {
+                ...ARG,
+                respondsTo: { argumentId: "target", argumentVersion: 1 },
+            },
+            aLib(),
+            { behavior: "permissive" }
+        )
+        const { result: premise } = engine.createPremise()
+        const before = engine.getSnapshot()
+
+        premise.setExtras({ title: "x" })
+
+        expect(engine.getSnapshot().argument).toBe(before.argument)
+    })
+})

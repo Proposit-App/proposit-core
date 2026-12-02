@@ -563,7 +563,9 @@ export class ArgumentEngine<
         }
 
         const argument =
-            dirty.argument || !prev ? this.getArgument() : prev.argument
+            dirty.argument || !prev
+                ? this.currentArgumentEntry(prev?.argument)
+                : prev.argument
 
         const variables =
             dirty.variables || !prev
@@ -618,6 +620,19 @@ export class ArgumentEngine<
         }
 
         return snapshot
+    }
+
+    /**
+     * The argument as `getArgument` reads it now, or `previous` when every
+     * field is unchanged. Most edits mark the argument entry dirty because
+     * they may move its checksums; when nothing in it moved, keeping the
+     * previous object tells a consumer memoising on it that nothing changed.
+     */
+    private currentArgumentEntry(previous: TArg | undefined): TArg {
+        const next = this.getArgument()
+        return previous !== undefined && sameArgumentEntry(previous, next)
+            ? previous
+            : next
     }
 
     private buildVariablesRecord(): Record<string, TVar> {
@@ -3342,6 +3357,35 @@ export class ArgumentEngine<
 // schema allows only absent, every reader tests for `undefined`, and a
 // checksum would otherwise count the present key. Any other field is shared
 // as it was.
+/**
+ * Whether two reads of the argument entry hold the same fields with the same
+ * values. Values are compared by identity, except `respondsTo`, which
+ * `withOwnRespondsTo` copies on every read and so is compared by the argument
+ * and version it names.
+ */
+function sameArgumentEntry(a: object, b: object): boolean {
+    const left = a as Record<string, unknown>
+    const right = b as Record<string, unknown>
+    const keys = Object.keys(left)
+    if (keys.length !== Object.keys(right).length) return false
+    for (const key of keys) {
+        if (!Object.prototype.hasOwnProperty.call(right, key)) return false
+        if (key === "respondsTo") {
+            const l = left[key] as TCoreArgumentReference | undefined
+            const r = right[key] as TCoreArgumentReference | undefined
+            if (
+                l?.argumentId !== r?.argumentId ||
+                l?.argumentVersion !== r?.argumentVersion
+            ) {
+                return false
+            }
+            continue
+        }
+        if (!Object.is(left[key], right[key])) return false
+    }
+    return true
+}
+
 function withOwnRespondsTo<T extends object>(argument: T): T {
     const respondsTo = (argument as Record<string, unknown>).respondsTo as
         | TCoreArgumentReference
