@@ -1,6 +1,6 @@
 tcw-version: 4.1.2
 title: Record token usage for LLM stage attempts whose output fails validation
-stage: review
+stage: implement
 priority: low
 tags:
 - bug
