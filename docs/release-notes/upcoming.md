@@ -1,5 +1,26 @@
 # Upcoming release notes
 
+## Added
+
+- **Point a derivation premise at another claim.**
+  `retargetDerivationPremise(premiseId, claimId)` changes which claim a
+  derivation premise derives, keeping the premise's id, its title and other
+  fields, and its whole expression tree. It refuses a claim that is not in
+  the claim library with `CREATE_DERIVATION_CLAIM_NOT_FOUND`, as creating
+  such a premise does, and returns a normal changeset you can persist. Two
+  rules to know:
+    - The variable the premise concludes moves to the new claim only when no
+      other expression uses it. When another premise uses the same variable,
+      it stays bound to the old claim, and the premise is reported by E-5
+      and D-1 until you rebind that variable with `updateVariable` (which
+      moves every premise using it). Either order works.
+    - A claim that already has a derivation premise is accepted; the
+      Evaluable check then reports both premises under E-6, as it does when
+      such a premise is created directly.
+
+    This replaces editing `derivedClaimId` in a snapshot and restoring it with
+    `rollback`, which never checked that the claim exists.
+
 ## Fixed
 
 - **The live snapshot's argument shows current checksums.** After an edit
@@ -21,4 +42,4 @@
   `populateFromCitations` and `populateFromAxioms` may notify one extra time
   for each variable they create.
 
-No signature or type changes.
+The fixes above change no signature or type.

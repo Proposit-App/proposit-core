@@ -236,6 +236,8 @@ Fill it from the connection libraries:
 
 Both return `{ kind: "populated" | "no-op", state }`. They take the **claim id**, not the premise id. They do nothing when the premise is already filled. A derivation premise must not mix citations and axioms (rule D-3), and it must not be the conclusion (rule D-6). Because the first premise created becomes the conclusion, create a freeform conclusion first or call `setConclusionPremise` afterwards.
 
+To point an existing derivation premise at another claim, keeping its id, fields and expressions, call `retargetDerivationPremise(premiseId, claimId)`. It moves the concluded variable to the new claim only when no other expression uses that variable; a shared one stays bound to the old claim until you rebind it with `updateVariable`, and E-5 and D-1 report the premise meanwhile. A claim that already has a derivation premise is accepted and reported as E-6, not refused. The antecedent is kept, not rebuilt.
+
 ```typescript
 import { PropositCore } from "@proposit/proposit-core"
 

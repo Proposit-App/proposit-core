@@ -904,6 +904,7 @@ In v1.0 the engine no longer throws on non-`not` operators placed as direct chil
 | Adding a second root expression (`parentId: null`) to a premise                   | Throws                                                 |
 | `createPremise({ type: "derivation" })` without `derivedClaimId`                  | Throws — `CREATE_DERIVATION_REQUIRES_DERIVED_CLAIM_ID` |
 | `createPremise({ type: "derivation", derivedClaimId })` when claim not in library | Throws — `CREATE_DERIVATION_CLAIM_NOT_FOUND`           |
+| `retargetDerivationPremise(premiseId, claimId)` when claim not in library         | Throws — `CREATE_DERIVATION_CLAIM_NOT_FOUND`           |
 | Setting a derivation premise's root operator to `and`/`or`/`not`/`formula`        | Throws — S-14 (`DERIVATION_ROOT_OPERATOR_INVALID`)     |
 | `ensureClaimBoundVariable(claimId)` when the claim is not in the library          | Throws — `CLAIM_NOT_FOUND`                             |
 | Restoring a pre-v0.11 snapshot whose premises lack the `type` field               | Throws — `LEGACY_PREMISE_MISSING_TYPE`                 |

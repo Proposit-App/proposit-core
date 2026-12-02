@@ -1,5 +1,24 @@
 # Upcoming changelog
 
+## Added
+
+- `ArgumentEngine.retargetDerivationPremise(premiseId, claimId)`, declared in
+  `TPremiseCrud`. It checks the claim with `claimLibrary.getCurrent` and
+  throws `InvariantViolationError(CREATE_DERIVATION_CLAIM_NOT_FOUND)` as
+  `createPremiseWithId` does, returns an empty changeset when the claim is
+  unchanged, and otherwise sets `derivedClaimId` through a new `@internal`
+  `PremiseEngine.setDerivedClaimId` (the premise entity is private, and
+  `setExtras` keeps the field). The variable in the consequent slot (naked-Q
+  root, or the second of two children under an `implies` / `iff` root) is
+  rebound to the claim's current version only when it is claim-bound to the
+  old `derivedClaimId` and no other expression in any premise names it
+  (private `unsharedConsequentVariableId`); otherwise it is left as it is,
+  and E-5 / D-1 report the premise until the caller rebinds it. A target that
+  already has a derivation premise is not refused (E-6 reports it). The
+  change goes through `withValidation` and `finalizeChanges`, so it rolls
+  back on a Structural failure and notifies once. Tests:
+  `test/core/derivation.test.ts` ("retargetDerivationPremise").
+
 ## Fixed
 
 - The reactive snapshot's `argument` entry is rebuilt whenever the argument's

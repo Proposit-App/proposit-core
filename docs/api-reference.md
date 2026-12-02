@@ -48,6 +48,25 @@ Same as `createPremise` but accepts an explicit `id` as the first argument inste
 
 ---
 
+### `retargetDerivationPremise(premiseId, claimId)` → `TCoreMutationResult<TPremise>`
+
+Points a derivation premise at another claim: its `derivedClaimId` becomes `claimId`. Everything else about the premise is kept: its id, type, extra fields (such as a title), its own premise-bound variable, and every expression. The antecedent is not rebuilt for the new claim; call `populateFromCitations` or `populateFromAxioms` for that.
+
+**The concluded variable.** The variable in the consequent slot (the root of a naked-Q premise, or the second child of an `implies` or `iff` root) is moved to `claimId`, at the claim's current version, only when that cannot change any other premise: it is bound to the old derived claim, and no other expression in the argument names it. **A consequent variable that another expression also uses is left bound to the old claim, for you to rebind with `updateVariable`**, which moves every premise that uses it. Until you do, `validate("evaluable")` reports E-5 and `validate("derivable")` reports D-1 for the premise. Rebinding first and retargeting second reaches the same state. A consequent already bound to `claimId`, or one that cannot be found because the premise is malformed, is left alone.
+
+**A claim that already has a derivation premise is not refused.** The argument then has two derivation premises for that claim, which the Evaluable tier reports as E-6 for both, exactly as when such a premise is created with `createPremise`. `removeDuplicateDerivationPremises` resolves it. This follows the engine's rule that a mutation throws only on a Structural violation.
+
+Returns the premise's data after the change, and a changeset listing the premise (with its recomputed checksum) under `premises.modified` and, when the concluded variable was moved, that variable under `variables.modified`. Subscribers are notified once. Retargeting to the claim the premise already derives changes nothing and returns an empty changeset.
+
+Throws:
+
+- `CREATE_DERIVATION_CLAIM_NOT_FOUND` (an `InvariantViolationError`) — when `claimId` is not in the claim library. Nothing changes.
+- `Error` — when no premise has `premiseId`, or the premise is not a derivation premise.
+
+_Since v6.1.0._
+
+---
+
 ### `ensureClaimBoundVariable(claimId)` → `TClaimBoundVariable`
 
 Idempotent lookup-or-create for a claim-bound variable. If a claim-bound variable for `claimId` already exists in this argument, it is returned as-is. Otherwise a new variable is created with a fresh UUID, the current version of the claim from the `ClaimLibrary`, and an auto-generated symbol (`"P0"`, `"P1"`, ...) with collision avoidance.
@@ -1930,13 +1949,13 @@ A stored variable with more than one kind of reference fails to load through `fr
 
 ### Derivation premise errors
 
-| Code                                          | When thrown                                                                                                                     |
-| --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| `DERIVATION_ROOT_OPERATOR_INVALID`            | S-14. Mutation would set a `type: "derivation"` premise's root operator to anything other than `variable`, `implies`, or `iff`. |
-| `CREATE_DERIVATION_REQUIRES_DERIVED_CLAIM_ID` | `createPremise({ type: "derivation" })` called without `derivedClaimId`.                                                        |
-| `CREATE_DERIVATION_CLAIM_NOT_FOUND`           | `createPremise({ type: "derivation", derivedClaimId })` but claim is not in the library.                                        |
-| `CLAIM_NOT_FOUND`                             | `ensureClaimBoundVariable(claimId)` but claim is not in the library.                                                            |
-| `LEGACY_PREMISE_MISSING_TYPE`                 | Snapshot restore encountered a premise record without the `type` field (pre-v0.11 data). Use this as a migration trigger.       |
+| Code                                          | When thrown                                                                                                                                     |
+| --------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `DERIVATION_ROOT_OPERATOR_INVALID`            | S-14. Mutation would set a `type: "derivation"` premise's root operator to anything other than `variable`, `implies`, or `iff`.                 |
+| `CREATE_DERIVATION_REQUIRES_DERIVED_CLAIM_ID` | `createPremise({ type: "derivation" })` called without `derivedClaimId`.                                                                        |
+| `CREATE_DERIVATION_CLAIM_NOT_FOUND`           | `createPremise({ type: "derivation", derivedClaimId })` or `retargetDerivationPremise(premiseId, claimId)` but the claim is not in the library. |
+| `CLAIM_NOT_FOUND`                             | `ensureClaimBoundVariable(claimId)` but claim is not in the library.                                                                            |
+| `LEGACY_PREMISE_MISSING_TYPE`                 | Snapshot restore encountered a premise record without the `type` field (pre-v0.11 data). Use this as a migration trigger.                       |
 
 The pre-1.0 codes `DERIVATION_TYPE_MISMATCH`, `DERIVATION_STRUCTURE_INVALID`, `DERIVATION_STRUCTURE_INVALID_AT_EVALUATION`, `DERIVATION_CONSEQUENT_LOCKED`, and `DERIVATION_ANTECEDENT_NON_EMPTY` are **removed in v1.0**. The conditions they covered are now handled by:
 
