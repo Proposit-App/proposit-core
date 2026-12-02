@@ -3599,6 +3599,85 @@ describe("createOpenAiResponsesProvider — usage on errors after a response", (
         expect(err).toMatchObject({ tokenUsage: ONE_ROUND })
     })
 
+    // Runs one streamed call: a billed tool round, then a round whose stream
+    // carries one text delta. Returns what the call rejected with.
+    async function streamedToolCall(
+        onTextDelta: (text: string) => void,
+        handler: () => Promise<unknown> = () => Promise.resolve({ ok: true })
+    ): Promise<unknown> {
+        const fetchMock: TFetchMock = vi.fn()
+        fetchMock
+            .mockResolvedValueOnce(
+                sseResponse([
+                    {
+                        type: "response.completed",
+                        response: {
+                            id: "resp_round_1",
+                            status: "completed",
+                            usage: USAGE,
+                            ...functionCall("echo", '{"value":"x"}'),
+                        },
+                    },
+                ])
+            )
+            .mockResolvedValueOnce(
+                sseResponse([
+                    { type: "response.output_text.delta", delta: "{" },
+                ])
+            )
+        const provider = createOpenAiResponsesProvider({
+            apiKey: "sk-test",
+            stream: true,
+            fetch: asFetch(fetchMock),
+            maxToolCallRounds: 2,
+        })
+        return provider
+            .respond({
+                model: "gpt-5.4",
+                systemPrompt: "sys",
+                userMessage: "usr",
+                outputSchema: simpleSchema,
+                tools: [{ ...echoTool, handler }],
+                onTextDelta,
+            })
+            .then(
+                () => undefined,
+                (error: unknown) => error
+            )
+    }
+
+    it("leaves an error the caller's text callback throws in a later round as it is", async () => {
+        // The caller's own object, of a provider class, thrown from the
+        // callback each time: it must come back unchanged, and a repeated
+        // call must not grow usage on it.
+        const own = new NonRetryableLlmError({ message: "listener failed" })
+        const throwOwn = () => {
+            throw own
+        }
+        expect(await streamedToolCall(throwOwn)).toBe(own)
+        expect(await streamedToolCall(throwOwn)).toBe(own)
+        expect("tokenUsage" in own).toBe(false)
+
+        const frozen = new TransientLlmError({
+            message: "frozen listener error",
+        })
+        Object.freeze(frozen)
+        const err = await streamedToolCall(() => {
+            throw frozen
+        })
+        expect(err).toBe(frozen)
+    })
+
+    it("leaves an error a function-tool handler throws as it is", async () => {
+        const own = new TransientLlmError({ message: "handler failed" })
+        const err = await streamedToolCall(
+            () => undefined,
+            () => Promise.reject(own)
+        )
+        expect(err).toBe(own)
+        expect("tokenUsage" in own).toBe(false)
+    })
+
     it("leaves an abort in a later round as it is, without usage", async () => {
         // A known limit: an abort is the caller's own error, which the
         // provider does not own and does not alter, so the earlier rounds'

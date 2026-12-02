@@ -140,29 +140,49 @@ export type TCreateOpenAiResponsesProviderOptions = {
 }
 
 /**
- * Put the usage of a call's earlier, billed rounds on an error a later round
- * threw, added to any usage the error already carries. Only this provider's
- * own error classes are touched: each was built for this one throw, so
- * nothing else holds it. An abort is left as it is — it may be the reason
- * the caller's signal carries, shared beyond this call — so an abort in a
- * later round reports none of the earlier rounds' usage.
+ * A copy of an error a later round of a function-tool loop threw, carrying
+ * the usage of the call's earlier, billed rounds; or the error itself,
+ * unchanged, when it is not one to copy.
+ *
+ * The caller passes only errors this provider built for the failed request
+ * (an HTTP status, a failed connection or stream read, an early end of the
+ * stream), never one thrown by the caller's own code. Even so, the error is
+ * copied rather than written to, so no object that may be held elsewhere is
+ * ever changed. Only the exact classes below are copied; a subclass such as
+ * `ResponseNotFoundError` carries fields a copy would lose, and it occurs
+ * only in background mode, which runs a single round. An error that already
+ * carries usage is returned as it is.
  */
-function addEarlierRoundsUsage(err: unknown, earlier: TLlmTokenUsage): void {
-    if (
-        !(
-            err instanceof TransientLlmError ||
-            err instanceof RateLimitLlmError ||
-            err instanceof QuotaExhaustedLlmError ||
-            err instanceof SchemaValidationLlmError ||
-            err instanceof NonRetryableLlmError
-        )
-    ) {
-        return
+function withEarlierRoundsUsage(
+    err: unknown,
+    earlier: TLlmTokenUsage
+): unknown {
+    if (!(err instanceof Error)) return err
+    if ((err as { tokenUsage?: unknown }).tokenUsage !== undefined) return err
+    const status = (err as { status?: number }).status
+    const args = { message: err.message, status, tokenUsage: earlier }
+    let copy: Error
+    switch (err.constructor) {
+        case TransientLlmError:
+            copy = new TransientLlmError(args)
+            break
+        case RateLimitLlmError:
+            copy = new RateLimitLlmError(args)
+            break
+        case QuotaExhaustedLlmError:
+            copy = new QuotaExhaustedLlmError(args)
+            break
+        case SchemaValidationLlmError:
+            copy = new SchemaValidationLlmError(args)
+            break
+        case NonRetryableLlmError:
+            copy = new NonRetryableLlmError(args)
+            break
+        default:
+            return err
     }
-    ;(err as { tokenUsage?: TLlmTokenUsage }).tokenUsage =
-        err.tokenUsage === undefined
-            ? earlier
-            : mergeUsage(earlier, err.tokenUsage)
+    copy.stack = err.stack
+    return copy
 }
 
 export function createOpenAiResponsesProvider(
@@ -275,6 +295,20 @@ export function createOpenAiResponsesProvider(
                 userMessageHead: req.userMessage,
             })
 
+            // An error the caller's own callback throws passes through the
+            // request below unchanged; remembering it keeps it apart from
+            // the errors the request itself builds.
+            let callbackError: { error: unknown } | undefined
+            const onTextDelta = req.onTextDelta
+                ? (text: string): void => {
+                      try {
+                          req.onTextDelta?.(text)
+                      } catch (error) {
+                          callbackError = { error }
+                          throw error
+                      }
+                  }
+                : undefined
             let envelope: Awaited<ReturnType<typeof fetchResponseEnvelope>>
             try {
                 envelope = await fetchResponseEnvelope({
@@ -288,12 +322,16 @@ export function createOpenAiResponsesProvider(
                     backgroundStream: useBackgroundStream,
                     pollIntervalMs: backgroundPollIntervalMs,
                     onResponseId: runsOneRound ? notifyResponseId : undefined,
-                    onTextDelta: req.onTextDelta,
+                    onTextDelta,
                 })
             } catch (err) {
                 // Earlier rounds of a function-tool loop were billed even
-                // though this one failed, so their usage goes on the error.
-                if (round > 0) addEarlierRoundsUsage(err, lastUsage)
+                // though this one failed, so the error reports their usage.
+                // An error from the caller's own code, and an abort, are
+                // the caller's, and are passed on as they are.
+                if (round > 0 && callbackError?.error !== err) {
+                    throw withEarlierRoundsUsage(err, lastUsage)
+                }
                 throw err
             }
 
