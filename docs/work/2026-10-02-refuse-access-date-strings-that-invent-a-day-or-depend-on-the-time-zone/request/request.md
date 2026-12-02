@@ -28,3 +28,11 @@ A test per row of the table, run in the zone harness (`test/extensions/citations
 ## Also: three readers of ISO strings
 
 `toCitationDate` (`src/extensions/citations/ieee/segment-builder.ts`) is a line-for-line copy of `toDate` (`src/lib/schemata/shared.ts`). `calendarDateFromInstant` (`src/lib/schemata/calendar-date.ts`) is a third reader, and the strictest: it accepts only a zoned ISO date-time naming a day and time that exist. When this item tightens access dates, share one internal reader between all three, so they cannot drift apart again. The second round of the combined 6.0.0 review found this.
+
+## Added 2026-12-02
+
+A backlog audit at v6.0.3 reproduced every row of the table above. One user of
+`EncodableDate` is missing from the scope note: `createdAt` and `publishedAt`
+in `src/cli/schemata.ts`, part of the CLI's stored data. Tightening
+`EncodableDate` itself would affect those too; tightening only the citation
+`date` source kind and the access-date fields would not. Spec decides which.
