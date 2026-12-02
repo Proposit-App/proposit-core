@@ -947,6 +947,175 @@ describe("executePipeline — token usage aggregation", () => {
     })
 })
 
+describe("llmStage token usage across attempts", () => {
+    const U1 = { input: 10, output: 1 }
+    const U2 = { input: 20, output: 2 }
+    const BOTH = { input: 30, output: 3 }
+    const valueSchema = Type.Object({ value: Type.Number() })
+
+    function usageStage(
+        extra: Partial<Parameters<typeof llmStage<{ value: number }>>[0]> = {}
+    ) {
+        return llmStage<{ value: number }>({
+            id: "x",
+            dependsOn: [],
+            outputSchema: valueSchema,
+            model: "mock",
+            buildPrompt: () => ({
+                system: "<!--stage-id: x--> sys",
+                user: "u",
+            }),
+            retry: { backoffMs: 0 },
+            ...extra,
+        })
+    }
+
+    function usagePipeline(stage: TStage<{ value: number }>) {
+        return buildPipeline<number>({
+            stages: [stage],
+            finalize: { dependsOn: [optional("x")], run: () => 1 },
+        })
+    }
+
+    async function runWith(
+        stage: TStage<{ value: number }>,
+        responses: TMockResponse[],
+        signal?: AbortSignal,
+        onEvent?: (event: TPipelineEvent) => void
+    ) {
+        const events: TPipelineEvent[] = []
+        const result = await executePipeline(
+            usagePipeline(stage),
+            {},
+            {
+                llm: createMockLlmProvider({ responses: { x: responses } }),
+                signal,
+                onEvent: (event) => {
+                    events.push(event)
+                    onEvent?.(event)
+                },
+            }
+        )
+        const end = events.find(
+            (event) => event.kind === "stage:end" && event.stageId === "x"
+        )
+        return { result, end }
+    }
+
+    it("adds a rejected attempt's usage to the successful one", async () => {
+        const { result, end } = await runWith(usageStage(), [
+            { kind: "schema-invalid", output: { wrong: 1 }, tokenUsage: U1 },
+            { kind: "ok", output: { value: 1 }, tokenUsage: U2 },
+        ])
+        expect(end).toMatchObject({ status: "completed", tokenUsage: BOTH })
+        expect(result.tokenUsage).toEqual(BOTH)
+    })
+
+    it("records every attempt when all fail validation", async () => {
+        const responses = (): TMockResponse[] => [
+            { kind: "schema-invalid", output: { wrong: 1 }, tokenUsage: U1 },
+            { kind: "schema-invalid", output: { wrong: 2 }, tokenUsage: U2 },
+        ]
+        const { result, end } = await runWith(usageStage(), responses())
+        expect(end).toMatchObject({ status: "failed", tokenUsage: BOTH })
+        expect(result.tokenUsage).toEqual(BOTH)
+
+        const single = await executeStage(
+            usagePipeline(usageStage()),
+            "x",
+            {},
+            {},
+            { llm: createMockLlmProvider({ responses: { x: responses() } }) }
+        )
+        expect(single.outcome).toBe("failed")
+        expect(single.tokenUsage).toEqual(BOTH)
+    })
+
+    it("counts an attempt its output check rejected", async () => {
+        let checks = 0
+        const stage = usageStage({
+            checkOutput: () =>
+                checks++ === 0
+                    ? { code: "TOO_VAGUE", message: "Too vague" }
+                    : undefined,
+        })
+        const { result } = await runWith(stage, [
+            { kind: "ok", output: { value: 1 }, tokenUsage: U1 },
+            { kind: "ok", output: { value: 2 }, tokenUsage: U2 },
+        ])
+        expect(result.tokenUsage).toEqual(BOTH)
+    })
+
+    it("counts usage a provider error carries", async () => {
+        const error = Object.assign(new Error("bad json"), {
+            retryReason: "transient",
+            tokenUsage: { input: 10, output: 1, reasoning: 4 },
+        })
+        const { result } = await runWith(usageStage(), [
+            { kind: "error", error },
+            { kind: "ok", output: { value: 1 }, tokenUsage: U2 },
+        ])
+        expect(result.tokenUsage).toEqual({
+            input: 30,
+            output: 3,
+            reasoning: 4,
+        })
+    })
+
+    it("ignores a malformed usage on a provider error", async () => {
+        const error = Object.assign(new Error("bad json"), {
+            retryReason: "transient",
+            tokenUsage: { input: "x" },
+        })
+        const { result } = await runWith(usageStage(), [
+            { kind: "error", error },
+            { kind: "ok", output: { value: 1 }, tokenUsage: U2 },
+        ])
+        expect(result.tokenUsage).toEqual(U2)
+    })
+
+    it("keeps a rejected attempt's usage when the caller cancels before the retry", async () => {
+        const controller = new AbortController()
+        const { end } = await runWith(
+            usageStage({ retry: { backoffMs: 50 } }),
+            [{ kind: "schema-invalid", output: { wrong: 1 }, tokenUsage: U1 }],
+            controller.signal,
+            (event) => {
+                if (event.kind === "stage:retry") controller.abort()
+            }
+        )
+        expect(end).toMatchObject({ status: "skipped", tokenUsage: U1 })
+    })
+
+    it("keeps the usage a provider error carries when the caller cancelled meanwhile", async () => {
+        const controller = new AbortController()
+        const events: TPipelineEvent[] = []
+        await executePipeline(
+            usagePipeline(usageStage()),
+            {},
+            {
+                llm: {
+                    respond: () => {
+                        controller.abort()
+                        return Promise.reject(
+                            Object.assign(new Error("cut off"), {
+                                retryReason: "transient",
+                                tokenUsage: U1,
+                            })
+                        )
+                    },
+                },
+                signal: controller.signal,
+                onEvent: (event) => events.push(event),
+            }
+        )
+        const end = events.find(
+            (event) => event.kind === "stage:end" && event.stageId === "x"
+        )
+        expect(end).toMatchObject({ status: "skipped", tokenUsage: U1 })
+    })
+})
+
 // ---------------- 7. Cancellation ----------------
 
 describe("executePipeline — cancellation", () => {
@@ -2620,7 +2789,9 @@ describe("executeStage — single-stage execution", () => {
         ])
         expect(result.outcome).toBe("completed")
         expect(result.output).toEqual({ value: 5 })
-        expect(result.tokenUsage).toEqual({ input: 11, output: 22 })
+        // The rejected first attempt's usage (the mock's default 1/1) counts
+        // alongside the accepted one's.
+        expect(result.tokenUsage).toEqual({ input: 12, output: 23 })
     })
 
     it("a failing llmStage surfaces a failed outcome + the failure, with no output/tokenUsage", async () => {

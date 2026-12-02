@@ -45,7 +45,7 @@ export {
     StageAbortedError,
     SubPipelineFailedError,
     readStashedTokenUsage,
-    stashTokenUsage,
+    addStashedTokenUsage,
 } from "./stage-primitives.js"
 export type { TRetryPolicy, TRetryReason } from "./stage-primitives.js"
 

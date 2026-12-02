@@ -324,6 +324,43 @@ describe("createConversation", () => {
         expect(r2.output).toEqual(mockOutput())
     })
 
+    it("reports the usage of a turn whose every attempt was rejected", async () => {
+        const llm = createMockLlmProvider({
+            responses: {
+                test: [
+                    {
+                        kind: "schema-invalid",
+                        output: { wrong: 1 },
+                        tokenUsage: mockTokenUsage(10, 1),
+                    },
+                    {
+                        kind: "schema-invalid",
+                        output: { wrong: 2 },
+                        tokenUsage: mockTokenUsage(20, 2),
+                    },
+                ],
+            },
+        })
+        const convo = createConversation({ llm })
+        const stage = llmStage({
+            id: "test",
+            dependsOn: [],
+            outputSchema: ParsedArgumentResponseSchema,
+            model: "gpt-5.5",
+            buildPrompt: () => ({
+                system: "<!--stage-id:test-->\nTest stage",
+                user: "",
+            }),
+            retry: { maxAttempts: 2, backoffMs: 0 },
+        })
+
+        const result = await convo.turn(stage, { userMessage: "first" })
+
+        expect(result.output).toBeNull()
+        expect(result.tokenUsage).toEqual({ input: 30, output: 3 })
+        expect(convo.tokenUsage).toEqual({ input: 30, output: 3 })
+    })
+
     it("accumulates token usage across turns", async () => {
         const responses: TMockResponse[] = [
             {

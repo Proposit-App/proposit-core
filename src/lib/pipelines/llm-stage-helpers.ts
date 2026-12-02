@@ -24,11 +24,13 @@ import type {
     TStage,
     TStageContext,
 } from "./types.js"
-import type {
-    TLlmRequest,
-    TReasoningEffort,
-    TResponseStatus,
-    TToolSpec,
+import {
+    LlmTokenUsageSchema,
+    type TLlmRequest,
+    type TLlmTokenUsage,
+    type TReasoningEffort,
+    type TResponseStatus,
+    type TToolSpec,
 } from "../llm/types.js"
 import { shortenToLength } from "../utils/strings.js"
 import { debugMaxLengthTruncation } from "./debug-log.js"
@@ -44,8 +46,8 @@ import {
     DEFAULT_RETRY_POLICY,
     LlmStageRetryExhaustedError,
     StageAbortedError,
+    addStashedTokenUsage,
     now,
-    stashTokenUsage,
 } from "./stage-primitives.js"
 import type { TRetryPolicy, TRetryReason } from "./stage-primitives.js"
 
@@ -80,6 +82,19 @@ function classifyError(err: unknown): TRetryReason | "non_retryable" {
         return tag
     }
     return "non_retryable"
+}
+
+/**
+ * The token usage a thrown provider error carries, if any. The counterpart of
+ * the `retryReason` tag: a provider that throws after the model produced a
+ * response it was billed for attaches that response's usage as `tokenUsage`,
+ * so the attempt still counts toward the stage's total. A value that is not a
+ * well-formed usage record is ignored rather than allowed to corrupt totals.
+ */
+function usageCarriedBy(err: unknown): TLlmTokenUsage | undefined {
+    if (typeof err !== "object" || err === null) return undefined
+    const usage = (err as { tokenUsage?: unknown }).tokenUsage
+    return Value.Check(LlmTokenUsageSchema, usage) ? usage : undefined
 }
 
 async function sleep(ms: number, signal: AbortSignal): Promise<void> {
@@ -564,6 +579,9 @@ async function runLlmStageAttempt<TOutput>(
 
     try {
         const response = await ctx.llm.respond<TOutput>(req)
+        // Every response counts toward the stage's usage, whatever the
+        // output check below decides: a rejected answer was spent too.
+        addStashedTokenUsage(ctx, cfg.id, response.tokenUsage)
 
         // Completion-time fallback: if the provider surfaced an id but did
         // NOT fire the mid-flight callback (the synchronous / poll paths),
@@ -624,13 +642,13 @@ async function runLlmStageAttempt<TOutput>(
             return { kind: "retry", lastError, nextUserMessage }
         }
 
-        // Token usage emission is handled by the executor at stage:end
-        // time; we return the response output and attach the usage onto a
-        // side channel via failure-free path. We stash token usage on a
-        // per-stage well-known key recognized by the executor.
-        stashTokenUsage(ctx, cfg.id, response.tokenUsage)
         return { kind: "success", output: response.output }
     } catch (err) {
+        // Recorded before the abort check on purpose: a provider that threw
+        // after a billed response spent it whether or not the caller has
+        // since cancelled.
+        const carried = usageCarriedBy(err)
+        if (carried !== undefined) addStashedTokenUsage(ctx, cfg.id, carried)
         if (
             err instanceof LlmStageRetryExhaustedError &&
             err.stageId === cfg.id

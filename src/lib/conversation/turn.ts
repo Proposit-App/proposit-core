@@ -53,7 +53,10 @@ export type TTurnResult<TOut> = {
      * produced no output), as `createConversation` does.
      */
     responseId: TResponseId | null
-    /** Cumulative token usage for this turn's LLM call. */
+    /**
+     * Token usage for this turn: every attempt of the stage the provider
+     * reported usage for, including attempts whose output was rejected.
+     */
     tokenUsage: TLlmTokenUsage
     /** Processing failures recorded during the turn. */
     failures: TProcessingFailure[]
