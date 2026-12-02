@@ -194,3 +194,19 @@ is still the variable-level `contestedVariableIds`, and `claimAttribution`
 records reader credit, not a contested roll-up. Anchors refreshed in place —
 `argument-evaluation.ts` comment `:817-819`, computation `:820-823`, return
 `:962`. Criterion 1 now names which values are joined.
+
+## Added 2026-12-02
+
+A backlog audit at v6.0.3 found the request still open and its decision still
+right; only its line references have moved. `contestedVariableIds` is now
+declared at `src/lib/types/evaluation.ts:300` and computed at
+`src/lib/core/evaluation/argument-evaluation.ts:443-446`, under the "reported
+unconditionally" comment, and returned at about line 588.
+
+Two points for spec. Acceptance criterion 1 asks for the grouping "via
+`getVariableIdsForClaim`", but `evaluateArgument` receives a
+`TArgumentEvaluationContext`, which offers `getVariable(id)` and no claim
+lookup; read the criterion as "group by each variable's `claimId`", whichever
+way spec chooses to reach it. Spec should also decide whether two variables
+bound to the same claim at different claim versions count as one claim for
+this roll-up (`getVariableIdsForClaim` ignores the version).

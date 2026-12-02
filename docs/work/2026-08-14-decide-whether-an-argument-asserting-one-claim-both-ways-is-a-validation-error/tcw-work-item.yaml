@@ -1,7 +1,8 @@
 tcw-version: 4.0.0
 title: Report a claim held both ways as a claim-level contested roll-up
-stage: request
+stage: spec
 priority: high
 effort: low
 complexity: medium
-tags: [product]
+tags:
+- product
