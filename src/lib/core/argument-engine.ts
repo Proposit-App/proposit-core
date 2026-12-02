@@ -1093,16 +1093,11 @@ export class ArgumentEngine<
                 options.derivedClaimId &&
                 !this.restoringFromSnapshot
             ) {
-                // Track existing variables before ensureClaimBoundVariable so we
-                // can detect whether a new variable was materialized.
-                const variablesBefore = new Set(
-                    this.variables.toArray().map((v) => v.id)
-                )
-                const consequentVariable = this.ensureClaimBoundVariable(
-                    options.derivedClaimId
-                )
-                // If ensureClaimBoundVariable created a new variable, record it.
-                if (!variablesBefore.has(consequentVariable.id)) {
+                // A variable created here is recorded in this premise's own
+                // changeset, not as a separate edit.
+                const { variable: consequentVariable, created } =
+                    this.findOrCreateClaimBoundVariable(options.derivedClaimId)
+                if (created) {
                     collector.addedVariable(
                         consequentVariable as unknown as TVar
                     )
@@ -1317,6 +1312,28 @@ export class ArgumentEngine<
      * @since 0.11.0
      */
     public ensureClaimBoundVariable(claimId: string): TClaimBoundVariable {
+        const { variable, created } =
+            this.findOrCreateClaimBoundVariable(claimId)
+        if (created) {
+            // A created variable is an edit like any other: the argument's
+            // cached checksums, its reactive snapshot and its subscribers
+            // all have to hear of it.
+            this.markDirty()
+            this.reactiveDirty.variables = true
+            this.notifySubscribers()
+        }
+        return variable
+    }
+
+    /**
+     * Returns the first claim-bound variable for `claimId`, or creates one
+     * with the claim's current version and an unused symbol. Records
+     * nothing: the caller decides how the creation is reported.
+     */
+    private findOrCreateClaimBoundVariable(claimId: string): {
+        variable: TClaimBoundVariable
+        created: boolean
+    } {
         // Return existing claim-bound variable if one is already bound to this claim.
         const existing = this.variables
             .toArray()
@@ -1326,7 +1343,10 @@ export class ArgumentEngine<
                     (v as unknown as TClaimBoundVariable).claimId === claimId
             )
         if (existing) {
-            return existing as unknown as TClaimBoundVariable
+            return {
+                variable: existing as unknown as TClaimBoundVariable,
+                created: false,
+            }
         }
 
         // Verify the claim exists in the library.
@@ -1356,7 +1376,10 @@ export class ArgumentEngine<
             rawVariable as unknown as TOptionalChecksum<TVar>
         )
         this.markAllPremisesDirty()
-        return withChecksum as unknown as TClaimBoundVariable
+        return {
+            variable: withChecksum as unknown as TClaimBoundVariable,
+            created: true,
+        }
     }
 
     public bindVariableToPremise(

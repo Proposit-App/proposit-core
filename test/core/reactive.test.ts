@@ -741,3 +741,65 @@ describe("getSnapshot argument entry keeps its identity when unchanged", () => {
         expect(engine.getSnapshot().argument).toBe(before.argument)
     })
 })
+
+describe("ensureClaimBoundVariable as an edit", () => {
+    function engineWithSecondClaim() {
+        const lib = aLib()
+        lib.create({ id: "claim-2", type: "normal" })
+        const engine = new ArgumentEngine(ARG, lib, { behavior: "permissive" })
+        engine.addVariable(VAR_P)
+        engine.createPremise()
+        return engine
+    }
+
+    it("records a variable it creates", () => {
+        const engine = engineWithSecondClaim()
+        const before = engine.getCollectionChecksum("variables")
+        engine.getSnapshot()
+        let notified = 0
+        engine.subscribe(() => notified++)
+
+        const variable = engine.ensureClaimBoundVariable("claim-2")
+
+        expect(notified).toBe(1)
+        const snapshot = engine.getSnapshot()
+        expect(snapshot.variables[variable.id]).toBeDefined()
+        expect(snapshot.argument).toEqual(engine.getArgument())
+        const read = engine.getCollectionChecksum("variables")
+        engine.flushChecksums()
+        expect(read).toBe(engine.getCollectionChecksum("variables"))
+        expect(read).not.toBe(before)
+    })
+
+    it("does nothing when the claim already has a variable", () => {
+        const engine = engineWithSecondClaim()
+        engine.ensureClaimBoundVariable("claim-2")
+        const before = engine.getSnapshot()
+        let notified = 0
+        engine.subscribe(() => notified++)
+
+        engine.ensureClaimBoundVariable("claim-2")
+
+        expect(notified).toBe(0)
+        expect(engine.getSnapshot()).toBe(before)
+    })
+
+    it("adds no notification when a derivation premise creates its claim's variable", () => {
+        // Creating a derivation premise records the variable it creates in
+        // its own changeset, so it notifies as often whether or not the
+        // claim already had a variable.
+        const count = (createVariableFirst: boolean) => {
+            const engine = engineWithSecondClaim()
+            if (createVariableFirst) engine.ensureClaimBoundVariable("claim-2")
+            let notified = 0
+            engine.subscribe(() => notified++)
+            engine.createPremise({
+                type: "derivation",
+                derivedClaimId: "claim-2",
+            })
+            return notified
+        }
+
+        expect(count(false)).toBe(count(true))
+    })
+})
