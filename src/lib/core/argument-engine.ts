@@ -659,9 +659,6 @@ export class ArgumentEngine<
     private markReactiveDirty(
         changes: TCoreChangeset<TExpr, TVar, TPremise, TArg>
     ): void {
-        if (changes.argument) {
-            this.reactiveDirty.argument = true
-        }
         if (changes.variables) {
             this.reactiveDirty.variables = true
         }
@@ -2656,6 +2653,9 @@ export class ArgumentEngine<
     private markDirty(): void {
         this.revision++
         this.checksumDirty = true
+        // The reactive snapshot's argument entry carries the checksums
+        // cleared below, so it is rebuilt whenever they are.
+        this.reactiveDirty.argument = true
         this.cachedMetaChecksum = undefined
         this.cachedDescendantChecksum = undefined
         this.cachedCombinedChecksum = undefined

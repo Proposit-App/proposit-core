@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest"
 import { ArgumentEngine } from "../../src/lib/index"
 import type { TReactiveSnapshot } from "../../src/lib/index"
 import type { TExpressionWithoutPosition } from "../../src/lib/core/expression-manager"
-import { ARG, aLib, makeOpExpr, VAR_P, VAR_Q } from "./fixtures"
+import { ARG, aLib, makeOpExpr, makeVarExpr, VAR_P, VAR_Q } from "./fixtures"
 
 // ---------------------------------------------------------------------------
 // PremiseEngine onMutate callback
@@ -593,5 +593,82 @@ describe("ArgumentEngine reactive store integration", () => {
         ).toBeDefined()
 
         unsub()
+    })
+})
+
+// ---------------------------------------------------------------------------
+// The snapshot's argument entry carries the argument's checksums, which
+// depend on every premise, variable and role, so it has to be rebuilt after
+// any edit that changes them.
+// ---------------------------------------------------------------------------
+
+describe("getSnapshot argument entry follows every edit", () => {
+    function engineWithPremise() {
+        const engine = new ArgumentEngine(ARG, aLib(), {
+            behavior: "permissive",
+        })
+        engine.addVariable(VAR_P)
+        const { result: premise } = engine.createPremise()
+        engine.getSnapshot()
+        return { engine, premise }
+    }
+
+    it("after an expression is added to a premise", () => {
+        const { engine, premise } = engineWithPremise()
+        premise.addExpression(
+            makeVarExpr("x1", VAR_P.id, { premiseId: premise.getId() })
+        )
+        expect(engine.getSnapshot().argument).toEqual(engine.getArgument())
+    })
+
+    it("after a variable is added", () => {
+        const { engine } = engineWithPremise()
+        engine.addVariable(VAR_Q)
+        expect(engine.getSnapshot().argument).toEqual(engine.getArgument())
+    })
+
+    it("after a premise is created", () => {
+        const { engine } = engineWithPremise()
+        engine.createPremise()
+        expect(engine.getSnapshot().argument).toEqual(engine.getArgument())
+    })
+
+    it("after a premise is removed", () => {
+        // Both premises exist when the snapshot is first built, so removing
+        // one leads to checksums the snapshot has never held.
+        const engine = new ArgumentEngine(ARG, aLib(), {
+            behavior: "permissive",
+        })
+        engine.createPremise()
+        const { result: second } = engine.createPremise()
+        engine.getSnapshot()
+        engine.removePremise(second.getId())
+        expect(engine.getSnapshot().argument).toEqual(engine.getArgument())
+    })
+
+    it("after the conclusion changes", () => {
+        const { engine } = engineWithPremise()
+        const { result: second } = engine.createPremise()
+        engine.getSnapshot()
+        engine.setConclusionPremise(second.getId())
+        expect(engine.getSnapshot().argument).toEqual(engine.getArgument())
+    })
+
+    it("after a variable is updated", () => {
+        const { engine } = engineWithPremise()
+        engine.updateVariable(VAR_P.id, { symbol: "PP" })
+        expect(engine.getSnapshot().argument).toEqual(engine.getArgument())
+    })
+
+    it("after a variable is removed", () => {
+        // Both variables exist when the snapshot is first built.
+        const engine = new ArgumentEngine(ARG, aLib(), {
+            behavior: "permissive",
+        })
+        engine.addVariable(VAR_P)
+        engine.addVariable(VAR_Q)
+        engine.getSnapshot()
+        engine.removeVariable(VAR_Q.id)
+        expect(engine.getSnapshot().argument).toEqual(engine.getArgument())
     })
 })
