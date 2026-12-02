@@ -49,6 +49,13 @@
   its variable only in its own changeset. `populateFromCitations` and
   `populateFromAxioms` call the public method and so notify once more per
   variable they create.
+- The comments in `src/lib/grammar/populate-from.ts` and the
+  `populateFromCitations` entry in `docs/api-reference.md` no longer claim
+  the rebuild is atomic for listeners. Each `removeExpression` and
+  `addExpression` inside `buildWithoutAutoNormalization` runs the premise's
+  mutation callback, which notifies subscribers, so a listener reading
+  `getSnapshot()` sees the tree empty and then partly built. Behaviour is
+  unchanged; only the description was wrong.
 
 Pinned by `test/core/reactive.test.ts` ("getSnapshot argument entry follows
 every edit", "getSnapshot argument entry keeps its identity when unchanged",

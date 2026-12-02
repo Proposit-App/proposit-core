@@ -41,5 +41,11 @@
   does both; when the variable already exists, it still changes nothing.
   `populateFromCitations` and `populateFromAxioms` may notify one extra time
   for each variable they create.
+- **Documentation: populating a derivation premise is not atomic for
+  listeners.** The reference said `populateFromCitations` and
+  `populateFromAxioms` replace the tree atomically. A listener registered
+  with `subscribe` is in fact called after each step of the rebuild and can
+  see the tree empty or partly built; this has always been so. Read the
+  result after the call returns if you need the finished tree.
 
 The fixes above change no signature or type.

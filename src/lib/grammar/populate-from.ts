@@ -29,17 +29,19 @@
 // when the caller was originally in assistive mode). Any code that
 // builds a tree step by step should follow the same pattern.
 //
-// **Atomicity contract.** The factory is observed-atomic: callers
-// never see a half-populated tree. The expression-tree replacement
-// proceeds as `removeExpression(nakedRoot)` followed by sequential
-// `addExpression` calls for the populated IMPLIES/OR/var skeleton. All
-// mutations are bundled inside a single synchronous call frame; no
-// reactive listener fires between them on the post-mutation state, and
-// no other engine method runs concurrently (JS is single-threaded).
-// External observers only ever see the pre-call naked-Q state or the
-// fully populated post-call state. The intermediate "tree empty" /
-// "tree partially built" states exist transiently in memory but are
-// never observable from outside `populateFromGrounding`'s call frame.
+// **What listeners see.** The factory is not atomic for subscribers.
+// The expression-tree replacement proceeds as
+// `removeExpression(nakedRoot)` followed by sequential `addExpression`
+// calls for the populated IMPLIES/OR/var skeleton, and each of those
+// calls runs the premise's mutation callback, which notifies every
+// listener registered with `engine.subscribe`. A listener that reads
+// `getSnapshot()` therefore sees the intermediate states: the tree
+// empty after the naked root is removed, then an IMPLIES with fewer
+// children than it will end with. Each supporting variable that
+// `ensureClaimBoundVariable` creates notifies once as well. Code that
+// does not subscribe sees only the state before the call and the state
+// after it: everything runs in one synchronous call, and nothing else
+// runs on the engine meanwhile (JS is single-threaded).
 //
 // Return shape:
 //   { kind: 'populated' | 'no-op',
@@ -148,9 +150,9 @@ export function populateFromGrounding<
     // Capture the current Q-root expression id so we can replace it
     // atomically. After this point, mutations on `pe` rebuild the tree.
     // From this point onward up to the final addExpression call, the
-    // tree passes through transient empty / partial states; per the
-    // atomicity comment at the top of this file those states are not
-    // externally observable.
+    // tree passes through empty and partial states, which subscribers are
+    // notified of (see the note on what listeners see at the top of this
+    // file).
     const nakedRoot = pe.getRootExpression()!
     const qVariableId = (nakedRoot as { variableId: string }).variableId
     const argId = engine.getArgument().id

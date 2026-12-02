@@ -1436,13 +1436,15 @@ _Added in v1.0._ The pre-1.0 `ManagedDerivationPremiseEngine` subclass and its `
 
 ### `populateFromCitations(derivedClaimId, citationLib)` → `TPopulateResult`
 
-Factory that constructs the per-claim derivation premise's expression tree in its **fully populated** form from the relevant citation connections, and **atomically replaces** the existing naked-Q tree. The first parameter is the **derived claim's id**, not the premise id: the engine finds the derivation premise whose `derivedClaimId` matches, and throws if there is none.
+Factory that constructs the per-claim derivation premise's expression tree in its **fully populated** form from the relevant citation connections, and **replaces** the existing naked-Q tree. The first parameter is the **derived claim's id**, not the premise id: the engine finds the derivation premise whose `derivedClaimId` matches, and throws if there is none.
 
 - `n = 0` citation connections — `kind: 'no-op'`; the premise stays in naked-Q form.
 - `n = 1` citation connection — produces `IMPLIES(VariableExpression(S1), VariableExpression(Q))` (D-2 single-citation form).
 - `n ≥ 2` citation connections — produces `IMPLIES(formula(OR(VariableExpression(S1), …, VariableExpression(Sn))), VariableExpression(Q))` (D-1 populated form; the `formula` buffer between `IMPLIES` and `OR` is inserted by AN-1 in `assistive` behavior).
 
 For each connection, calls `engine.ensureClaimBoundVariable(supportingClaimId)` to materialize the claim-bound variable.
+
+The rebuild is not atomic for subscribers: removing the naked root and adding each expression of the new tree notifies every listener, as does each supporting variable created. A listener that reads `getSnapshot()` meanwhile sees the tree empty or partly built. Code that reads the engine after the call returns sees only the finished tree.
 
 Return shape (`TPopulateResult`):
 
