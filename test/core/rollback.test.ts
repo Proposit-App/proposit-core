@@ -492,3 +492,49 @@ describe("ArgumentEngine failed edits", () => {
         expect(engine.getSnapshot()).toBe(reactive)
     })
 })
+
+describe("ArgumentEngine removePremise detaches the premise object", () => {
+    it("a premise removed with removePremise refuses edits", () => {
+        const { engine } = permissiveEngine()
+        engine.addVariable(makeVar("v1", "P"))
+        engine.createPremiseWithId("p1")
+        const { result: held } = engine.createPremiseWithId("p2")
+        held.addExpression(makeVarExpr("y1", "v1", { premiseId: "p2" }))
+        const dataBefore = held.toPremiseData()
+        const expressionsBefore = held.getExpressions()
+
+        engine.removePremise("p2")
+        const after = engine.snapshot()
+        const counter = countCalls(engine)
+
+        expect(held.detached).toBe(true)
+        expect(() =>
+            held.addExpression(
+                makeVarExpr("x1", "v1", { premiseId: "p2", parentId: null })
+            )
+        ).toThrow(/detached property is true/)
+        expect(engine.hasExpression("x1")).toBe(false)
+        expect(engine.snapshot()).toEqual(after)
+        expect(counter.calls).toBe(0)
+        expect(held.toPremiseData()).toEqual(dataBefore)
+        expect(held.getExpressions()).toEqual(expressionsBefore)
+    })
+
+    it("a failed removePremise restores the same object", () => {
+        const { engine } = permissiveEngine()
+        engine.addVariable(makeVar("v1", "P"))
+        engine.createPremiseWithId("p1")
+        const { result: held } = engine.createPremiseWithId("p2")
+        engine.failNextCheck = true
+
+        expect(() => engine.removePremise("p2")).toThrow(
+            InvariantViolationError
+        )
+
+        expect(engine.getPremise("p2")).toBe(held)
+        expect(held.detached).toBe(false)
+        held.addExpression(makeVarExpr("x1", "v1", { premiseId: "p2" }))
+        expect(engine.getPremise("p2")!.getExpression("x1")).toBeDefined()
+        expect(engine.hasExpression("x1")).toBe(true)
+    })
+})

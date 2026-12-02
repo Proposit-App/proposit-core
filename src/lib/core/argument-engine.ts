@@ -1229,6 +1229,9 @@ export class ArgumentEngine<
                 this.expressionIndex.delete(expr.id)
             }
             this.premises.delete(premiseId)
+            // A caller may still hold this premise engine; cut it off so an
+            // edit through it cannot reach this argument's index or callbacks.
+            pm.detach()
             collector.removedPremise(data)
             // Invariant guard: a non-empty argument always has a
             // conclusion designated. When the removed premise was
