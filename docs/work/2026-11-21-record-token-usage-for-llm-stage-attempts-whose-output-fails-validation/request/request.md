@@ -29,3 +29,29 @@ Core ships no llama.cpp-specific provider. A local llama.cpp server is normally 
 - A stage that fails validation on every attempt still records the sum of all attempts' usage on its failed `stage:end` record and in the pipeline total.
 - The same two cases through the launch/complete path.
 - A stage that succeeds on the first attempt records exactly that attempt's usage, unchanged from today.
+
+## Added 2026-12-02
+
+A backlog audit at v6.0.3 confirmed the defect and corrected parts of the
+request above:
+
+- Stashing usage on the failure branch is not enough. `runOneStage` in
+  `src/lib/pipelines/stage-runner.ts` reads the stash only on the completed
+  path, and its retries-exhausted branch writes a failed record with no usage;
+  `executeStage` in `src/lib/pipelines/single-stage.ts` (the function the
+  request calls `runSingleStage`, which does not exist) returns usage only on
+  success. A failed stage's `stage:end`, its record, the pipeline total and
+  `executeStage`'s failed result must all carry what the rejected attempts
+  spent.
+- The launch/complete path (`completeStage`) already records each attempt's
+  usage whatever the validation result, and each call is one attempt, so it
+  needs no change; a test pinning that is enough.
+- Both providers throw `SchemaValidationLlmError` after a response arrived
+  (malformed or empty structured output) and attach no usage to it, so those
+  rejected attempts would still go unrecorded. They are in scope: a response
+  the provider was billed for is spent usage.
+- The secondary question's premise is wrong: the chat-completions provider
+  does not stream, so `stream_options.include_usage` does not apply. Whether a
+  missing `usage` should be reported as zero or as unknown is a separate
+  provider question and is out of scope here.
+- Priority is low, as the comment of 2026-11-21 says.
