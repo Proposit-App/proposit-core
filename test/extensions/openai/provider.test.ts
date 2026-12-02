@@ -3368,13 +3368,20 @@ describe("createOpenAiResponsesProvider — usage on errors after a response", (
         handler: () => Promise.resolve({ ok: true }),
     }
 
+    // Each entry is one fetch: a `Response` resolves it, an `Error` rejects
+    // it as a failed connection or an abort would.
     async function rejectionOf(
-        responses: (() => Response)[],
+        responses: (() => Response | Error)[],
         withTools = false
     ): Promise<unknown> {
         const fetchMock: TFetchMock = vi.fn()
         for (const response of responses) {
-            fetchMock.mockResolvedValueOnce(response())
+            const outcome = response()
+            if (outcome instanceof Error) {
+                fetchMock.mockRejectedValueOnce(outcome)
+            } else {
+                fetchMock.mockResolvedValueOnce(outcome)
+            }
         }
         const provider = createOpenAiResponsesProvider({
             apiKey: "sk-test",
@@ -3501,5 +3508,104 @@ describe("createOpenAiResponsesProvider — usage on errors after a response", (
         const err = await rejectionOf([() => buildErrorResponse(500)])
         expect(err).toBeInstanceOf(TransientLlmError)
         expect("tokenUsage" in (err as object)).toBe(false)
+    })
+
+    const toolRound = () => envelope(functionCall("echo", '{"value":"x"}'))
+
+    it("carries the earlier rounds' usage when a later round gets a server error", async () => {
+        const err = await rejectionOf(
+            [toolRound, () => buildErrorResponse(500)],
+            true
+        )
+        expect(err).toBeInstanceOf(TransientLlmError)
+        expect(err).toMatchObject({
+            retryReason: "transient",
+            status: 500,
+            tokenUsage: ONE_ROUND,
+        })
+    })
+
+    it("carries the earlier rounds' usage when a later round is rate limited", async () => {
+        const err = await rejectionOf(
+            [toolRound, () => buildErrorResponse(429)],
+            true
+        )
+        expect(err).toBeInstanceOf(RateLimitLlmError)
+        expect(err).toMatchObject({
+            retryReason: "rate_limit",
+            tokenUsage: ONE_ROUND,
+        })
+    })
+
+    it("carries the earlier rounds' usage when a later round is refused", async () => {
+        const err = await rejectionOf(
+            [toolRound, () => buildErrorResponse(401)],
+            true
+        )
+        expect(err).toBeInstanceOf(NonRetryableLlmError)
+        expect(err).toMatchObject({ status: 401, tokenUsage: ONE_ROUND })
+    })
+
+    it("carries the earlier rounds' usage when a later round's connection fails", async () => {
+        const err = await rejectionOf(
+            [toolRound, () => new TypeError("fetch failed")],
+            true
+        )
+        expect(err).toBeInstanceOf(TransientLlmError)
+        expect(err).toMatchObject({ tokenUsage: ONE_ROUND })
+    })
+
+    it("carries the earlier rounds' usage when a later round's stream ends early", async () => {
+        const fetchMock: TFetchMock = vi.fn()
+        fetchMock
+            .mockResolvedValueOnce(
+                sseResponse([
+                    {
+                        type: "response.completed",
+                        response: {
+                            id: "resp_round_1",
+                            status: "completed",
+                            usage: USAGE,
+                            ...functionCall("echo", '{"value":"x"}'),
+                        },
+                    },
+                ])
+            )
+            .mockResolvedValueOnce(
+                sseResponse([
+                    { type: "response.output_text.delta", delta: "{" },
+                ])
+            )
+        const provider = createOpenAiResponsesProvider({
+            apiKey: "sk-test",
+            stream: true,
+            fetch: asFetch(fetchMock),
+            maxToolCallRounds: 2,
+        })
+        const err = await provider
+            .respond({
+                model: "gpt-5.4",
+                systemPrompt: "sys",
+                userMessage: "usr",
+                outputSchema: simpleSchema,
+                tools: [echoTool],
+            })
+            .then(
+                () => undefined,
+                (error: unknown) => error
+            )
+        expect(fetchMock).toHaveBeenCalledTimes(2)
+        expect(err).toBeInstanceOf(TransientLlmError)
+        expect(err).toMatchObject({ tokenUsage: ONE_ROUND })
+    })
+
+    it("leaves an abort in a later round as it is, without usage", async () => {
+        // A known limit: an abort is the caller's own error, which the
+        // provider does not own and does not alter, so the earlier rounds'
+        // usage is not reported on it.
+        const abort = new DOMException("aborted", "AbortError")
+        const err = await rejectionOf([toolRound, () => abort], true)
+        expect(err).toBe(abort)
+        expect("tokenUsage" in abort).toBe(false)
     })
 })

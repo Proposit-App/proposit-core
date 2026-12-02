@@ -51,6 +51,9 @@ import { fetchResponseEnvelope } from "./openai-http.js"
 import {
     formatIncompleteMessage,
     NonRetryableLlmError,
+    QuotaExhaustedLlmError,
+    RateLimitLlmError,
+    SchemaValidationLlmError,
     ToolLoopExhaustedError,
     TransientLlmError,
 } from "./errors.js"
@@ -134,6 +137,32 @@ export type TCreateOpenAiResponsesProviderOptions = {
      * Defaults to 2000. Ignored unless `backgroundMode` is `true`.
      */
     backgroundPollIntervalMs?: number
+}
+
+/**
+ * Put the usage of a call's earlier, billed rounds on an error a later round
+ * threw, added to any usage the error already carries. Only this provider's
+ * own error classes are touched: each was built for this one throw, so
+ * nothing else holds it. An abort is left as it is — it may be the reason
+ * the caller's signal carries, shared beyond this call — so an abort in a
+ * later round reports none of the earlier rounds' usage.
+ */
+function addEarlierRoundsUsage(err: unknown, earlier: TLlmTokenUsage): void {
+    if (
+        !(
+            err instanceof TransientLlmError ||
+            err instanceof RateLimitLlmError ||
+            err instanceof QuotaExhaustedLlmError ||
+            err instanceof SchemaValidationLlmError ||
+            err instanceof NonRetryableLlmError
+        )
+    ) {
+        return
+    }
+    ;(err as { tokenUsage?: TLlmTokenUsage }).tokenUsage =
+        err.tokenUsage === undefined
+            ? earlier
+            : mergeUsage(earlier, err.tokenUsage)
 }
 
 export function createOpenAiResponsesProvider(
@@ -246,19 +275,27 @@ export function createOpenAiResponsesProvider(
                 userMessageHead: req.userMessage,
             })
 
-            const envelope = await fetchResponseEnvelope({
-                url: baseUrl,
-                apiKey: options.apiKey,
-                body,
-                fetchImpl,
-                signal: req.signal,
-                stream: useStream,
-                background: useBackground,
-                backgroundStream: useBackgroundStream,
-                pollIntervalMs: backgroundPollIntervalMs,
-                onResponseId: runsOneRound ? notifyResponseId : undefined,
-                onTextDelta: req.onTextDelta,
-            })
+            let envelope: Awaited<ReturnType<typeof fetchResponseEnvelope>>
+            try {
+                envelope = await fetchResponseEnvelope({
+                    url: baseUrl,
+                    apiKey: options.apiKey,
+                    body,
+                    fetchImpl,
+                    signal: req.signal,
+                    stream: useStream,
+                    background: useBackground,
+                    backgroundStream: useBackgroundStream,
+                    pollIntervalMs: backgroundPollIntervalMs,
+                    onResponseId: runsOneRound ? notifyResponseId : undefined,
+                    onTextDelta: req.onTextDelta,
+                })
+            } catch (err) {
+                // Earlier rounds of a function-tool loop were billed even
+                // though this one failed, so their usage goes on the error.
+                if (round > 0) addEarlierRoundsUsage(err, lastUsage)
+                throw err
+            }
 
             // The mid-flight callback (either streaming mode) already set
             // `lastResponseId`; fall back to the terminal envelope id for

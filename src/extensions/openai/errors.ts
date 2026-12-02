@@ -35,10 +35,11 @@
 //   * `ToolLoopExhaustedError` — surfaces from the agent loop when
 //     the round cap is hit. Non-retryable.
 //
-// `TransientLlmError`, `SchemaValidationLlmError`, `NonRetryableLlmError`
-// and `ToolLoopExhaustedError` also carry `tokenUsage` when the provider
-// threw after a response it was billed for; the framework reads that
-// property, as it reads `retryReason`, and adds it to the stage's usage.
+// Every class above also carries `tokenUsage` when the provider threw after
+// a response it was billed for, including a request that failed in a later
+// round of a function-tool loop, after earlier rounds were billed. The
+// framework reads that property, as it reads `retryReason`, and adds it to
+// the stage's usage.
 //
 // Keeping these classes in `extensions/openai/` rather than promoting
 // them into `src/lib/llm/` keeps the abstract interface clean — the
@@ -74,9 +75,21 @@ export class RateLimitLlmError extends Error {
     public readonly retryReason = "rate_limit" as const
     public readonly status?: number
 
-    constructor(args: { message: string; status?: number }) {
+    /**
+     * The usage of the response this error rejects, when the provider threw
+     * after a response it was billed for. The pipeline framework adds it to
+     * the stage's token usage. Absent (not `undefined`) otherwise.
+     */
+    declare public readonly tokenUsage?: TLlmTokenUsage
+
+    constructor(args: {
+        message: string
+        status?: number
+        tokenUsage?: TLlmTokenUsage
+    }) {
         super(args.message)
         this.name = "RateLimitLlmError"
+        if (args.tokenUsage !== undefined) this.tokenUsage = args.tokenUsage
         this.status = args.status
     }
 }
@@ -94,9 +107,21 @@ export class QuotaExhaustedLlmError extends Error {
     public readonly retryReason = "quota_exhausted" as const
     public readonly status?: number
 
-    constructor(args: { message: string; status?: number }) {
+    /**
+     * The usage of the response this error rejects, when the provider threw
+     * after a response it was billed for. The pipeline framework adds it to
+     * the stage's token usage. Absent (not `undefined`) otherwise.
+     */
+    declare public readonly tokenUsage?: TLlmTokenUsage
+
+    constructor(args: {
+        message: string
+        status?: number
+        tokenUsage?: TLlmTokenUsage
+    }) {
         super(args.message)
         this.name = "QuotaExhaustedLlmError"
+        if (args.tokenUsage !== undefined) this.tokenUsage = args.tokenUsage
         this.status = args.status
     }
 }
