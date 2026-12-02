@@ -234,10 +234,9 @@ Repository-wide over `src/lib/`:
 - **A premise edit whose normalization changed other premises.** A premise
   edit is checked and restored per premise (`PE:270-293`): if its follow-up
   normalization edited other premises and the edit then fails its check, only
-  the edited premise is restored. Making a premise edit an argument-wide
-  rollback means taking a whole-argument snapshot on every premise edit, a
-  cost decision for the maintainer, and it is not reproduced (normalization of
-  other premises after an edit to one is rare). Raised in the stage report.
+  the edited premise is restored. The maintainer kept this out of this item
+  (2026-12-02); it is its own item,
+  `proposit-core.work/2026-12-02-restore-other-premises-when-a-premise-edit-s-clean-up-fails`.
 - Library `withValidation` methods (see the sweep).
 
 ## Design
