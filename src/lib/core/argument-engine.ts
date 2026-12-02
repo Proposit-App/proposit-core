@@ -854,6 +854,7 @@ export class ArgumentEngine<
         const collector = new ChangeCollector<TExpr, TVar, TPremise, TArg>()
         this.flushChecksums()
         collector.setArgument(this.getArgument())
+        this.notifySubscribers()
 
         return { result: this.getExtras(), changes: collector.toChangeset() }
     }

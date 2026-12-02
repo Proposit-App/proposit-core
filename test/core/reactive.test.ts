@@ -304,6 +304,38 @@ describe("ArgumentEngine subscribe", () => {
         expect(notified).toBe(true)
     })
 
+    it("notifies subscriber when the argument's extras are set", () => {
+        const engine = new ArgumentEngine(ARG, aLib(), {
+            behavior: "permissive",
+        })
+        engine.getSnapshot()
+        let notified = 0
+        engine.subscribe(() => notified++)
+
+        engine.setExtras({ title: "T" })
+
+        expect(notified).toBe(1)
+        const argument = engine.getSnapshot().argument
+        expect(argument).toEqual(engine.getArgument())
+        expect((argument as Record<string, unknown>).title).toBe("T")
+    })
+
+    it("notifies subscriber when the argument's extras are updated", () => {
+        const engine = new ArgumentEngine(ARG, aLib(), {
+            behavior: "permissive",
+        })
+        engine.getSnapshot()
+        let notified = 0
+        engine.subscribe(() => notified++)
+
+        engine.updateExtras({ title: "U" })
+
+        expect(notified).toBe(1)
+        const argument = engine.getSnapshot().argument
+        expect(argument).toEqual(engine.getArgument())
+        expect((argument as Record<string, unknown>).title).toBe("U")
+    })
+
     it("unsubscribe stops notifications", () => {
         const engine = new ArgumentEngine(ARG, aLib(), {
             behavior: "permissive",
