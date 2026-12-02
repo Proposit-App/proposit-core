@@ -1,7 +1,8 @@
 tcw-version: 4.0.0
 title: Decide whether a sound simplification set exists over four-valued evaluation
-stage: request
+stage: discarded
 priority: low
 effort: low
 complexity: medium
-tags: [product]
+tags:
+- product
