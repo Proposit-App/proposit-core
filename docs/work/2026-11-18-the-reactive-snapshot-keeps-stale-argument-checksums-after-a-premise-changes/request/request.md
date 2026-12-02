@@ -28,3 +28,18 @@ The fix changes behaviour that consumers can see: `snapshot.argument` gets a new
 
 - After `addExpression` on a premise, `getSnapshot().argument.combinedChecksum` equals `getArgument().combinedChecksum`.
 - The same holds after `patchExpressionAppFields`.
+
+## Added 2026-12-02
+
+A backlog audit at v6.0.3 reproduced the defect against the built library and
+found it wider than described above. Adding a variable and creating a premise
+also leave `getSnapshot().argument` holding the old checksums while
+`getArgument()` reports new ones. Both go through `finalizeChanges` →
+`markReactiveDirty`, which marks the argument entry dirty only when the
+changeset itself carries an argument entry. The request therefore covers every
+edit that changes the argument's checksums, not only premise edits; the tests
+should include `addVariable`, `createPremise` and `removePremise` beside
+`addExpression` and `patchExpressionAppFields`. `markDirty()` in
+`src/lib/core/argument-engine.ts` is the one place that clears the argument's
+cached checksums, which makes it a candidate for where the fix lands; spec
+decides.
