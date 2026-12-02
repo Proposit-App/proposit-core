@@ -277,6 +277,11 @@ export class ArgumentEngine<
     private cachedVariablesCollectionChecksum: string | null | undefined
     private expressionIndex: Map<string, string>
     private listeners = new Set<() => void>()
+    // While above zero, `notifySubscribers` records that a notification is
+    // owed instead of calling listeners; `holdNotifications` sends it once
+    // when the outermost hold ends.
+    private notificationHoldDepth = 0
+    private notificationOwed = false
     private reactiveDirty = {
         argument: true,
         variables: true,
@@ -429,8 +434,31 @@ export class ArgumentEngine<
     }
 
     protected notifySubscribers(): void {
+        if (this.notificationHoldDepth > 0) {
+            this.notificationOwed = true
+            return
+        }
         for (const listener of this.listeners) {
             listener()
+        }
+    }
+
+    /**
+     * Run `fn` with listener notifications held back, then notify once if
+     * anything inside asked to — also when `fn` throws, since its earlier
+     * steps may already have changed the engine. Holds nest: only the
+     * outermost one sends the notification.
+     */
+    private holdNotifications<T>(fn: () => T): T {
+        this.notificationHoldDepth++
+        try {
+            return fn()
+        } finally {
+            this.notificationHoldDepth--
+            if (this.notificationHoldDepth === 0 && this.notificationOwed) {
+                this.notificationOwed = false
+                this.notifySubscribers()
+            }
         }
     }
 
@@ -2137,7 +2165,9 @@ export class ArgumentEngine<
         derivedClaimId: string,
         citationLookup: TClaimConnectionLookup<TConn>
     ): TPopulateResult {
-        return populateFromGroundingImpl(this, derivedClaimId, citationLookup)
+        return this.holdNotifications(() =>
+            populateFromGroundingImpl(this, derivedClaimId, citationLookup)
+        )
     }
 
     /**
@@ -2152,7 +2182,9 @@ export class ArgumentEngine<
         derivedClaimId: string,
         axiomLookup: TClaimConnectionLookup<TConn>
     ): TPopulateResult {
-        return populateFromGroundingImpl(this, derivedClaimId, axiomLookup)
+        return this.holdNotifications(() =>
+            populateFromGroundingImpl(this, derivedClaimId, axiomLookup)
+        )
     }
 
     /**

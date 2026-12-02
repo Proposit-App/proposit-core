@@ -3705,6 +3705,33 @@ describe("completeStage — completion side", () => {
         expect(keys(call?.tokenUsage)).toEqual(["input", "output"])
     })
 
+    it("treats a malformed retrieved usage as no usage", async () => {
+        for (const tokenUsage of [null, { input: 5 }]) {
+            const events: TPipelineEvent[] = []
+            const result = await completeStage(
+                makeLlmPipeline(),
+                "x",
+                retrieved({
+                    status: "completed",
+                    output: JSON.stringify({ value: 1 }),
+                    tokenUsage: tokenUsage as unknown as {
+                        input: number
+                        output: number
+                    },
+                }),
+                { llm: emptyMockLlm(), onEvent: (e) => events.push(e) }
+            )
+            expect(result.outcome).toBe("completed")
+            expect("tokenUsage" in result).toBe(false)
+            const end = events.find((e) => e.kind === "stage:end") as object
+            expect("tokenUsage" in end).toBe(false)
+            const call = events.find((e) => e.kind === "stage:llm-call") as {
+                tokenUsage?: object
+            }
+            expect(call.tokenUsage).toEqual({ input: 0, output: 0 })
+        }
+    })
+
     it("malformed JSON → failed + retryReason schema_validation", async () => {
         const result = await completeStage(
             makeLlmPipeline(),

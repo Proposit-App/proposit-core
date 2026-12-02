@@ -4,7 +4,9 @@
 // its own that imports only types, so the modules that use these can import
 // them without importing each other.
 
+import { Value } from "typebox/value"
 import type { TStageContext } from "./types.js"
+import { LlmTokenUsageSchema } from "../llm/types.js"
 
 export class PipelineConfigurationError extends Error {
     public readonly code:
@@ -114,6 +116,21 @@ export function addStashedTokenUsage(
             ? copyTokenUsage(usage)
             : sumTokenUsage(previous, usage)
     )
+}
+
+/**
+ * The value itself when it is a well-formed usage record, otherwise
+ * `undefined`. Every usage that comes from outside the pipeline — a
+ * provider's response, a thrown error, a retrieved background response —
+ * passes through it before it is reported or added up: the type promises a
+ * record, but a provider written in plain JavaScript, a value cast past the
+ * type, or one rebuilt from storage can be anything, and a missing field
+ * would turn a running total into `NaN`.
+ */
+export function wellFormedUsage(
+    usage: unknown
+): import("../llm/types.js").TLlmTokenUsage | undefined {
+    return Value.Check(LlmTokenUsageSchema, usage) ? usage : undefined
 }
 
 /**

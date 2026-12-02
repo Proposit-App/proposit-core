@@ -32,6 +32,7 @@ import {
     PipelineConfigurationError,
     copyTokenUsage,
     now,
+    wellFormedUsage,
 } from "./stage-primitives.js"
 import {
     makeStageContext,
@@ -446,9 +447,10 @@ export async function launchStage(
  * returns the standard `TExecuteStageResult`.
  *
  * Emits `stage:llm-call` + `stage:end` (NO `stage:start` — that fired in
- * the launch invocation). `tokenUsage` is taken directly from
- * `retrieved.tokenUsage` (the per-`ctx` WeakMap cannot bridge the two
- * invocations). On a RETRYABLE failure the result carries `retryReason`
+ * the launch invocation). `tokenUsage` comes from `retrieved.tokenUsage`
+ * (the per-`ctx` WeakMap cannot bridge the two invocations): a copy of its
+ * `input`, `output` and `reasoning`, or none when it is missing or
+ * malformed. On a RETRYABLE failure the result carries `retryReason`
  * (the reason code); a fail-fast failure (`failed` envelope,
  * `content_filter`) carries none; a `cancelled` response settles as
  * `outcome: "skipped"` with no `ProcessingFailure`.
@@ -495,6 +497,10 @@ export async function completeStage(
         ctx
     )
 
+    // The retrieved response may have been rebuilt from storage, so its
+    // usage is checked once here; a malformed one counts as no usage.
+    const retrievedUsage = wellFormedUsage(retrieved.tokenUsage)
+
     // The output shown on stage:llm-call is the parsed value when the
     // response parsed + validated; otherwise the raw assistant text (so a
     // consumer's bridge can persist whatever the model returned).
@@ -508,9 +514,9 @@ export async function completeStage(
         prompts: { system: "", user: "" },
         output: callOutput,
         tokenUsage:
-            retrieved.tokenUsage === undefined
+            retrievedUsage === undefined
                 ? { input: 0, output: 0 }
-                : copyTokenUsage(retrieved.tokenUsage),
+                : copyTokenUsage(retrievedUsage),
         rawResponseId: retrieved.rawResponseId,
         validationError: validated.validationError,
         at: now(),
@@ -531,12 +537,12 @@ export async function completeStage(
     }
 
     const stageEndEvent: TPipelineEvent =
-        retrieved.tokenUsage !== undefined
+        retrievedUsage !== undefined
             ? {
                   kind: "stage:end",
                   stageId,
                   status: validated.outcome,
-                  tokenUsage: copyTokenUsage(retrieved.tokenUsage),
+                  tokenUsage: copyTokenUsage(retrievedUsage),
                   at: now(),
               }
             : {
@@ -554,8 +560,8 @@ export async function completeStage(
     if (validated.outcome === "completed") {
         result.output = validated.output
     }
-    if (retrieved.tokenUsage !== undefined) {
-        result.tokenUsage = copyTokenUsage(retrieved.tokenUsage)
+    if (retrievedUsage !== undefined) {
+        result.tokenUsage = copyTokenUsage(retrievedUsage)
     }
     if (retryReason !== undefined) {
         result.retryReason = retryReason

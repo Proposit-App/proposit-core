@@ -1445,7 +1445,7 @@ Factory that constructs the per-claim derivation premise's expression tree in it
 
 For each connection, calls `engine.ensureClaimBoundVariable(supportingClaimId)` to materialize the claim-bound variable.
 
-The rebuild is not atomic for subscribers: removing the naked root and adding each expression of the new tree notifies every listener, as does each supporting variable created. A listener that reads `getSnapshot()` meanwhile sees the tree empty or partly built. Code that reads the engine after the call returns sees only the finished tree.
+Listeners registered with `subscribe` are notified once, after the tree is complete, and never see it empty or partly built; a call that builds nothing (`kind: 'no-op'`) notifies no one. The same holds for `populateFromAxioms`.
 
 Return shape (`TPopulateResult`):
 
@@ -2497,7 +2497,7 @@ The **launch** half of the launch/complete split for an **LLM-background stage**
 
 ### `completeStage(pipeline, stageId, retrieved, deps, attempt?, context?)` → `Promise<TExecuteStageResult>` (since v1.11.0)
 
-The **complete** half: given the **retrieved** background response (from the OpenAI extension's `retrieveResponse`), validate it into a `TExecuteStageResult`. `retrieved.output` is **RAW assistant text**, so `completeStage` parses it against the stage's `outputSchema` first (a parse throw is a retryable `schema_validation` failure), then `Value.Check`s the parsed object. A non-`completed` status is classified per the table below. Emits `stage:llm-call` + `stage:end` (**NO `stage:start`** — that fired in the launch invocation). `tokenUsage` is taken directly from `retrieved.tokenUsage` (the per-`ctx` token side-channel cannot bridge the two invocations). `stageId` must name an LLM stage.
+The **complete** half: given the **retrieved** background response (from the OpenAI extension's `retrieveResponse`), validate it into a `TExecuteStageResult`. `retrieved.output` is **RAW assistant text**, so `completeStage` parses it against the stage's `outputSchema` first (a parse throw is a retryable `schema_validation` failure), then `Value.Check`s the parsed object. A non-`completed` status is classified per the table below. Emits `stage:llm-call` + `stage:end` (**NO `stage:start`** — that fired in the launch invocation). `tokenUsage` comes from `retrieved.tokenUsage` (the per-`ctx` token side-channel cannot bridge the two invocations): a copy holding `input`, `output` and `reasoning` when present, or no usage at all when it is missing or malformed (the `stage:llm-call` event then reports `{ input: 0, output: 0 }`). `stageId` must name an LLM stage.
 
 `context` (since v5.2.0) is `{ upstream, input }` — the same records and input the launch was given. With it, a stage's content check (`llmStage`'s `checkOutput`) runs here exactly as it does in-process; a refused output is `failed` with `retryReason: "schema_validation"` and the check's own `code` and `message`. Without it only the schema is checked, so a stage with a content check accepts what the in-process loop would have asked again for.
 

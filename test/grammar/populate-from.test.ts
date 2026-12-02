@@ -429,3 +429,69 @@ describe("ArgumentEngine.populateFromAxioms", () => {
         expect(() => eng.populateFromAxioms(derivedClaimId, axLib)).toThrow()
     })
 })
+
+describe("populating a derivation premise notifies listeners once", () => {
+    function premiseExpressionCount(eng: ArgumentEngine, premiseId: string) {
+        return Object.keys(eng.getSnapshot().premises[premiseId].expressions)
+            .length
+    }
+
+    it("tells listeners once, after the citation tree is complete", () => {
+        const { eng, citLib, derivedClaimId, s1Id, s2Id } =
+            setupCitationFixture()
+        for (const [id, supportingClaimId] of [
+            ["cit-1", s1Id],
+            ["cit-2", s2Id],
+        ] as const) {
+            citLib.add({
+                id,
+                claimId: derivedClaimId,
+                claimVersion: 0,
+                supportingClaimId,
+                supportingClaimVersion: 0,
+            })
+        }
+        const { result: pe } = eng.createPremise({
+            type: "derivation",
+            derivedClaimId,
+        })
+        const seen: number[] = []
+        eng.subscribe(() => seen.push(premiseExpressionCount(eng, pe.getId())))
+
+        eng.populateFromCitations(derivedClaimId, citLib)
+
+        expect(seen).toEqual([pe.getExpressions().length])
+    })
+
+    it("tells listeners once, after the axiom tree is complete", () => {
+        const { eng, axLib, derivedClaimId, s1Id } = setupAxiomFixture()
+        axLib.add({
+            id: "ax-1",
+            claimId: derivedClaimId,
+            claimVersion: 0,
+            supportingClaimId: s1Id,
+            supportingClaimVersion: 0,
+        })
+        const { result: pe } = eng.createPremise({
+            type: "derivation",
+            derivedClaimId,
+        })
+        const seen: number[] = []
+        eng.subscribe(() => seen.push(premiseExpressionCount(eng, pe.getId())))
+
+        eng.populateFromAxioms(derivedClaimId, axLib)
+
+        expect(seen).toEqual([pe.getExpressions().length])
+    })
+
+    it("tells no one when there is nothing to build", () => {
+        const { eng, citLib, derivedClaimId } = setupCitationFixture()
+        eng.createPremise({ type: "derivation", derivedClaimId })
+        let notified = 0
+        eng.subscribe(() => notified++)
+
+        eng.populateFromCitations(derivedClaimId, citLib)
+
+        expect(notified).toBe(0)
+    })
+})

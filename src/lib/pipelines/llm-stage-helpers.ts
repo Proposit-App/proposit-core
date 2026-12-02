@@ -25,7 +25,6 @@ import type {
     TStageContext,
 } from "./types.js"
 import {
-    LlmTokenUsageSchema,
     type TLlmRequest,
     type TLlmTokenUsage,
     type TReasoningEffort,
@@ -48,6 +47,7 @@ import {
     StageAbortedError,
     addStashedTokenUsage,
     copyTokenUsage,
+    wellFormedUsage,
     now,
 } from "./stage-primitives.js"
 import type { TRetryPolicy, TRetryReason } from "./stage-primitives.js"
@@ -95,18 +95,6 @@ function classifyError(err: unknown): TRetryReason | "non_retryable" {
 function usageCarriedBy(err: unknown): TLlmTokenUsage | undefined {
     if (typeof err !== "object" || err === null) return undefined
     return wellFormedUsage((err as { tokenUsage?: unknown }).tokenUsage)
-}
-
-/**
- * The value itself when it is a well-formed usage record, otherwise
- * `undefined`. Both a returned response's usage and a thrown error's pass
- * through it before being added to the stage's total: the type promises a
- * record, but a provider written in plain JavaScript, or one that casts past
- * the type, can hand back anything, and a missing field would turn the
- * running total into `NaN`.
- */
-function wellFormedUsage(usage: unknown): TLlmTokenUsage | undefined {
-    return Value.Check(LlmTokenUsageSchema, usage) ? usage : undefined
 }
 
 async function sleep(ms: number, signal: AbortSignal): Promise<void> {
