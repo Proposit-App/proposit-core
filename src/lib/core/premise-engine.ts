@@ -133,6 +133,9 @@ export class PremiseEngine<
     private variableIdsCallback?: () => Set<string>
     private argumentValidateCallback?: () => TInvariantValidationResult
     private insideValidation = false
+    // How many times this premise has told its argument it changed; see
+    // `announceMutation`.
+    private mutationAnnouncements = 0
     // Set by `detach` when the argument drops this premise; read through the
     // public `detached` getter.
     private removedFromArgument = false
@@ -309,32 +312,60 @@ export class PremiseEngine<
             }
         }
         this.rebuildVariableIndex()
+        this.markDirty()
     }
 
+    /**
+     * Runs an edit, then the argument's check (or this premise's own when it
+     * has no argument). When the edit throws anything, or the check fails,
+     * the premise is put back as it was before the edit and the error is
+     * rethrown. An error from a nested step, such as normalization editing
+     * another premise, is undone here too. If the attempt had already told
+     * the argument about a change, the argument is told again, so its
+     * subscribers see the change taken back.
+     */
     protected withValidation<T>(fn: () => T): T {
         this.assertAttached()
         if (this.insideValidation) {
             return fn()
         }
         const snap = this.premiseSnapshot()
+        const announcedBefore = this.mutationAnnouncements
+        const undo = (): void => {
+            this.restoreFromPremiseSnapshot(snap)
+            if (this.mutationAnnouncements !== announcedBefore) {
+                this.announceMutation()
+            }
+        }
         this.insideValidation = true
         try {
-            const result = fn()
+            let result: T
+            try {
+                result = fn()
+            } catch (e) {
+                undo()
+                throw e
+            }
             const validation =
                 this.argumentValidateCallback?.() ?? this.validate()
             if (!validation.ok) {
-                this.restoreFromPremiseSnapshot(snap)
+                undo()
                 throw new InvariantViolationError(validation.violations)
             }
             return result
-        } catch (e) {
-            if (!(e instanceof InvariantViolationError)) {
-                this.restoreFromPremiseSnapshot(snap)
-            }
-            throw e
         } finally {
             this.insideValidation = false
         }
+    }
+
+    /**
+     * Tells the owning argument that this premise changed, and counts it so
+     * `withValidation` knows whether a failed edit had already said so.
+     */
+    private announceMutation(): void {
+        if (!this.onMutate) return
+        this.mutationAnnouncements++
+        this.onMutate()
     }
 
     /**
@@ -398,7 +429,7 @@ export class PremiseEngine<
                 this.onMutate = savedOnMutate
                 this.mutationFollowUp = savedFollowUp
                 if (removed.length > 0) {
-                    this.onMutate?.()
+                    this.announceMutation()
                     changes = this.followUp(changes)
                 }
 
@@ -582,7 +613,7 @@ export class PremiseEngine<
                     return { result: updated, changes: changeset }
                 }
                 this.markDirty()
-                this.onMutate?.()
+                this.announceMutation()
                 return {
                     result: updated,
                     changes: this.followUp(changeset),
@@ -1442,7 +1473,7 @@ export class PremiseEngine<
             this.flushChecksums()
             collector.modifiedPremise(this.toPremiseData())
 
-            this.onMutate?.()
+            this.announceMutation()
             return {
                 result: this.getExtras(),
                 changes: this.followUp(collector.toChangeset()),
@@ -1854,7 +1885,7 @@ export class PremiseEngine<
         this.markDirty()
         const changes = this.flushAndBuildChangeset(collector)
         this.syncExpressionIndex(changes)
-        this.onMutate?.()
+        this.announceMutation()
         return this.followUp(changes)
     }
 
