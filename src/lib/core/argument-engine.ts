@@ -1195,6 +1195,140 @@ export class ArgumentEngine<
         })
     }
 
+    /**
+     * Points a derivation premise at another claim, keeping everything else
+     * about it. See `TPremiseCrud.retargetDerivationPremise` for the full
+     * contract.
+     */
+    public retargetDerivationPremise(
+        premiseId: string,
+        claimId: string
+    ): TCoreMutationResult<TPremise, TExpr, TVar, TPremise, TArg> {
+        return this.withValidation(() => {
+            const pm = this.premises.get(premiseId)
+            if (!pm) {
+                throw new Error(`Premise "${premiseId}" does not exist.`)
+            }
+            if (pm.getPremiseType() !== "derivation") {
+                throw new Error(
+                    `Premise "${premiseId}" is not a derivation premise.`
+                )
+            }
+            const claim = this.claimLibrary.getCurrent(claimId)
+            if (!claim) {
+                throw new InvariantViolationError([
+                    {
+                        code: CREATE_DERIVATION_CLAIM_NOT_FOUND,
+                        message: `${CREATE_DERIVATION_CLAIM_NOT_FOUND}: claim ${claimId} not found in claim library`,
+                        entityType: "claim",
+                        entityId: claimId,
+                    },
+                ])
+            }
+            const previousClaimId = (
+                pm.toPremiseData() as unknown as TCoreDerivationPremise
+            ).derivedClaimId
+            if (previousClaimId === claimId) {
+                return { result: pm.toPremiseData(), changes: {} }
+            }
+
+            const collector = new ChangeCollector<TExpr, TVar, TPremise, TArg>()
+            const consequentVariableId = this.unsharedConsequentVariableId(
+                pm,
+                previousClaimId
+            )
+            if (consequentVariableId !== undefined) {
+                const updated = this.variables.updateVariable(
+                    consequentVariableId,
+                    {
+                        claimId,
+                        claimVersion: claim.version,
+                    } as unknown as Partial<TVar>
+                )
+                if (updated) {
+                    const withChecksum = this.attachVariableChecksum({
+                        ...updated,
+                    })
+                    this.variables.removeVariable(consequentVariableId)
+                    this.variables.addVariable(withChecksum)
+                    collector.modifiedVariable(withChecksum)
+                    this.markAllPremisesDirty()
+                }
+            }
+
+            pm.setDerivedClaimId(claimId)
+            pm.flushChecksums()
+            const premiseData = pm.toPremiseData()
+            collector.modifiedPremise(premiseData)
+            return {
+                result: premiseData,
+                changes: this.finalizeChanges(collector),
+            }
+        })
+    }
+
+    /**
+     * The id of the variable in a derivation premise's consequent slot, when
+     * rebinding it to another claim cannot change anything but this premise:
+     * it is claim-bound to `derivedClaimId`, and no expression other than
+     * the consequent itself names it. Otherwise undefined.
+     *
+     * The consequent is the root when the root is a variable, or the
+     * second of exactly two children under an `implies` or `iff` root —
+     * the slot `validateDerivationStructure` and rule D-1 read.
+     */
+    private unsharedConsequentVariableId(
+        pm: PremiseEngine<TArg, TPremise, TExpr, TVar>,
+        derivedClaimId: string
+    ): string | undefined {
+        const root = pm.getRootExpression()
+        if (root === undefined) return undefined
+        let consequent: TExpr | undefined
+        if (root.type === "variable") {
+            consequent = root
+        } else if (root.type === "operator") {
+            const operator = (
+                root as unknown as TCorePropositionalExpression<"operator">
+            ).operator
+            const children = pm.getChildExpressions(root.id)
+            if (
+                (operator === "implies" || operator === "iff") &&
+                children.length === 2 &&
+                children[1].type === "variable"
+            ) {
+                consequent = children[1]
+            }
+        }
+        if (consequent === undefined) return undefined
+        const variableId = (
+            consequent as unknown as TCorePropositionalExpression<"variable">
+        ).variableId
+        const variable = this.variables.getVariable(variableId) as
+            | TCorePropositionalVariable
+            | undefined
+        if (
+            variable === undefined ||
+            !isClaimBound(variable) ||
+            variable.claimId !== derivedClaimId
+        ) {
+            return undefined
+        }
+        for (const premise of this.listPremises()) {
+            for (const expression of premise.getExpressions()) {
+                if (
+                    expression.id !== consequent.id &&
+                    expression.type === "variable" &&
+                    (
+                        expression as unknown as TCorePropositionalExpression<"variable">
+                    ).variableId === variableId
+                ) {
+                    return undefined
+                }
+            }
+        }
+        return variableId
+    }
+
     public getPremise(
         premiseId: string
     ): PremiseEngine<TArg, TPremise, TExpr, TVar> | undefined {

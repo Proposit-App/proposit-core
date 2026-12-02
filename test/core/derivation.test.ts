@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest"
-import { ArgumentEngine, ClaimLibrary } from "../../src/lib/index"
+import {
+    ArgumentEngine,
+    ClaimCitationLibrary,
+    ClaimLibrary,
+    InvariantViolationError,
+} from "../../src/lib/index"
 import { Value } from "typebox/value"
 import {
     CorePremiseSchema,
@@ -12,7 +17,10 @@ import {
     type TCoreDerivationPremise,
 } from "../../src/lib/schemata"
 import { POSITION_INITIAL } from "../../src/lib/utils/position"
-import { DERIVATION_STRUCTURE_INVALID } from "../../src/lib/types/validation"
+import {
+    CREATE_DERIVATION_CLAIM_NOT_FOUND,
+    DERIVATION_STRUCTURE_INVALID,
+} from "../../src/lib/types/validation"
 import { validateDerivationStructure } from "../../src/lib/grammar/derivation-validation.js"
 import { ARG, aLib } from "./fixtures"
 
@@ -1022,5 +1030,300 @@ describe("ArgumentEngine.validateDerivationStructures", () => {
         for (const v of result.violations) {
             expect(v.code).toBe("DERIVATION_STRUCTURE_INVALID")
         }
+    })
+})
+
+describe("retargetDerivationPremise", () => {
+    function setup() {
+        const claimLib = new ClaimLibrary()
+        claimLib.create({ id: "A", type: "normal" })
+        claimLib.create({ id: "B", type: "normal" })
+        claimLib.create({ id: "S", type: "citation" })
+        const engine = new ArgumentEngine(ARG, claimLib, {
+            behavior: "permissive",
+        })
+        // A freeform conclusion first, so the derivation premise is not the
+        // conclusion (rule D-6).
+        const { result: conclusion } = engine.createPremise()
+        const { result: derivation } = engine.createPremise({
+            type: "derivation",
+            derivedClaimId: "A",
+        })
+        const consequentVariableId = (
+            derivation.getRootExpression() as TCorePropositionalExpression<"variable">
+        ).variableId
+        return {
+            engine,
+            claimLib,
+            conclusion,
+            derivation,
+            consequentVariableId,
+        }
+    }
+
+    function derivedClaimIdOf(engine: ArgumentEngine, premiseId: string) {
+        return (
+            engine
+                .getPremise(premiseId)!
+                .toPremiseData() as TCoreDerivationPremise
+        ).derivedClaimId
+    }
+
+    function claimOf(engine: ArgumentEngine, variableId: string) {
+        return engine
+            .getVariables()
+            .find((v) => v.id === variableId) as TClaimBoundVariable
+    }
+
+    function codesFor(
+        engine: ArgumentEngine,
+        tier: "evaluable" | "derivable",
+        premiseId: string
+    ) {
+        return engine
+            .validate(tier)
+            .filter((v) => v.premiseId === premiseId)
+            .map((v) => v.code)
+    }
+
+    function nameVariableIn(
+        engine: ArgumentEngine,
+        premiseId: string,
+        variableId: string
+    ) {
+        engine.getPremise(premiseId)!.addExpression({
+            id: `use-${variableId}`,
+            type: "variable",
+            variableId,
+            argumentId: ARG.id,
+            argumentVersion: ARG.version,
+            premiseId,
+            parentId: null,
+            position: POSITION_INITIAL,
+        })
+    }
+
+    it("rebinds a consequent variable no other expression uses", () => {
+        const { engine, derivation, consequentVariableId } = setup()
+        derivation.setExtras({ title: "Why A" })
+        const before = derivation.toPremiseData()
+        const expressionIdsBefore = derivation.getExpressions().map((e) => e.id)
+
+        const { result, changes } = engine.retargetDerivationPremise(
+            derivation.getId(),
+            "B"
+        )
+
+        expect((result as TCoreDerivationPremise).derivedClaimId).toBe("B")
+        expect(result.id).toBe(before.id)
+        expect(derivation.getExtras()).toEqual({ title: "Why A" })
+        expect(derivation.getExpressions().map((e) => e.id)).toEqual(
+            expressionIdsBefore
+        )
+        const variable = claimOf(engine, consequentVariableId)
+        expect(variable.claimId).toBe("B")
+        expect(variable.claimVersion).toBe(0)
+        expect(codesFor(engine, "derivable", derivation.getId())).not.toContain(
+            "D-1"
+        )
+        expect(codesFor(engine, "evaluable", derivation.getId())).not.toContain(
+            "E-5"
+        )
+        expect(changes.premises?.modified).toHaveLength(1)
+        expect(changes.premises!.modified[0].id).toBe(derivation.getId())
+        expect(changes.premises!.modified[0].checksum).not.toBe(before.checksum)
+        expect(changes.variables?.modified.map((v) => v.id)).toEqual([
+            consequentVariableId,
+        ])
+    })
+
+    it("keeps a populated antecedent and rebinds the consequent", () => {
+        const { engine, claimLib, derivation, consequentVariableId } = setup()
+        const citations = new ClaimCitationLibrary(claimLib)
+        citations.add({
+            id: "cit-1",
+            claimId: "A",
+            claimVersion: 0,
+            supportingClaimId: "S",
+            supportingClaimVersion: 0,
+        })
+        expect(engine.populateFromCitations("A", citations).kind).toBe(
+            "populated"
+        )
+        const root = derivation.getRootExpression()!
+        const antecedent = derivation.getChildExpressions(root.id)[0]
+        const expressionsBefore = derivation.getExpressions()
+
+        engine.retargetDerivationPremise(derivation.getId(), "B")
+
+        expect(derivation.getRootExpression()!.id).toBe(root.id)
+        expect(derivation.getChildExpressions(root.id)[0]).toEqual(antecedent)
+        expect(derivation.getExpressions().map((e) => e.id)).toEqual(
+            expressionsBefore.map((e) => e.id)
+        )
+        expect(claimOf(engine, consequentVariableId).claimId).toBe("B")
+        expect(codesFor(engine, "derivable", derivation.getId())).not.toContain(
+            "D-1"
+        )
+    })
+
+    it("leaves a shared consequent variable for the caller to rebind", () => {
+        const { engine, conclusion, derivation, consequentVariableId } = setup()
+        nameVariableIn(engine, conclusion.getId(), consequentVariableId)
+
+        const { changes } = engine.retargetDerivationPremise(
+            derivation.getId(),
+            "B"
+        )
+
+        expect(derivedClaimIdOf(engine, derivation.getId())).toBe("B")
+        expect(claimOf(engine, consequentVariableId).claimId).toBe("A")
+        expect(changes.variables).toBeUndefined()
+        expect(codesFor(engine, "evaluable", derivation.getId())).toContain(
+            "E-5"
+        )
+
+        engine.updateVariable(consequentVariableId, {
+            claimId: "B",
+            claimVersion: 0,
+        })
+
+        expect(codesFor(engine, "evaluable", derivation.getId())).not.toContain(
+            "E-5"
+        )
+        expect(codesFor(engine, "derivable", derivation.getId())).not.toContain(
+            "D-1"
+        )
+    })
+
+    it("needs no rebinding when the caller rebound the variable first", () => {
+        const { engine, conclusion, derivation, consequentVariableId } = setup()
+        nameVariableIn(engine, conclusion.getId(), consequentVariableId)
+        engine.updateVariable(consequentVariableId, {
+            claimId: "B",
+            claimVersion: 0,
+        })
+
+        const { changes } = engine.retargetDerivationPremise(
+            derivation.getId(),
+            "B"
+        )
+
+        expect(changes.variables).toBeUndefined()
+        expect(codesFor(engine, "evaluable", derivation.getId())).not.toContain(
+            "E-5"
+        )
+        expect(codesFor(engine, "derivable", derivation.getId())).not.toContain(
+            "D-1"
+        )
+    })
+
+    it("refuses a claim that is not in the claim library", () => {
+        const { engine, derivation } = setup()
+        const before = engine.snapshot()
+
+        let thrown: unknown
+        try {
+            engine.retargetDerivationPremise(derivation.getId(), "missing")
+        } catch (error) {
+            thrown = error
+        }
+
+        expect(thrown).toBeInstanceOf(InvariantViolationError)
+        expect(
+            (thrown as InvariantViolationError).violations.map((v) => v.code)
+        ).toEqual([CREATE_DERIVATION_CLAIM_NOT_FOUND])
+        expect(engine.snapshot()).toEqual(before)
+    })
+
+    it("refuses a freeform premise and an unknown premise", () => {
+        const { engine, conclusion } = setup()
+        const before = engine.snapshot()
+
+        expect(() =>
+            engine.retargetDerivationPremise(conclusion.getId(), "B")
+        ).toThrow("is not a derivation premise")
+        expect(() => engine.retargetDerivationPremise("nope", "B")).toThrow(
+            'Premise "nope" does not exist.'
+        )
+        expect(engine.snapshot()).toEqual(before)
+    })
+
+    it("changes nothing when the premise already derives the claim", () => {
+        const { engine, derivation } = setup()
+        let notified = 0
+        engine.subscribe(() => notified++)
+
+        const { changes } = engine.retargetDerivationPremise(
+            derivation.getId(),
+            "A"
+        )
+
+        expect(changes).toEqual({})
+        expect(notified).toBe(0)
+    })
+
+    it("allows a claim that already has a derivation premise, reported as E-6", () => {
+        const { engine, derivation } = setup()
+        const { result: other } = engine.createPremise({
+            type: "derivation",
+            derivedClaimId: "B",
+        })
+
+        engine.retargetDerivationPremise(derivation.getId(), "B")
+
+        expect(codesFor(engine, "evaluable", derivation.getId())).toContain(
+            "E-6"
+        )
+        expect(codesFor(engine, "evaluable", other.getId())).toContain("E-6")
+    })
+
+    it("notifies once and updates the reactive snapshot and checksums", () => {
+        const { engine, derivation } = setup()
+        engine.getSnapshot()
+        const checksumBefore = engine.getArgument().combinedChecksum
+        let notified = 0
+        engine.subscribe(() => notified++)
+
+        engine.retargetDerivationPremise(derivation.getId(), "B")
+
+        expect(notified).toBe(1)
+        expect(
+            engine.getSnapshot().premises[derivation.getId()].premise
+        ).toEqual(derivation.toPremiseData())
+        expect(engine.getArgument().combinedChecksum).not.toBe(checksumBefore)
+    })
+
+    it("returns a changeset that brings a stored copy up to date", () => {
+        const { engine, claimLib, derivation } = setup()
+        const stored = engine.snapshot()
+
+        const { changes } = engine.retargetDerivationPremise(
+            derivation.getId(),
+            "B"
+        )
+
+        const modifiedPremises = new Map(
+            (changes.premises?.modified ?? []).map((p) => [p.id, p])
+        )
+        const modifiedVariables = new Map(
+            (changes.variables?.modified ?? []).map((v) => [v.id, v])
+        )
+        const updated = {
+            ...stored,
+            premises: stored.premises.map((p) => ({
+                ...p,
+                premise: modifiedPremises.get(p.premise.id) ?? p.premise,
+            })),
+            variables: {
+                ...stored.variables,
+                variables: stored.variables.variables.map(
+                    (v) => modifiedVariables.get(v.id) ?? v
+                ),
+            },
+        }
+        const restored = ArgumentEngine.fromSnapshot(updated, claimLib)
+
+        expect(restored.snapshot()).toEqual(engine.snapshot())
     })
 })
