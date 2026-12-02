@@ -26,6 +26,7 @@ import {
     belnapXor,
     belnapImplies,
     belnapIff,
+    joinKnowledge,
 } from "./belnap.js"
 import { createPremiseBoundResolver } from "./premise-resolver.js"
 import {
@@ -437,12 +438,35 @@ export function evaluateArgument(
                   )
               )
 
-        // Reported unconditionally, not behind `includeDiagnostics`: a
-        // contested value can leave every aggregate above reading clean, so
-        // this is the only fact that always records one.
+        // Both contested lists are reported unconditionally, not behind
+        // `includeDiagnostics`: a contested value can leave every aggregate
+        // above reading clean, so these are the only facts that always
+        // record one.
         const contestedVariableIds = Object.entries(propagation.provenance)
             .filter(([, entry]) => entry.value === CONTESTED)
             .map(([variableId]) => variableId)
+            .sort()
+
+        // A claim may bind several variables, each valued on its own, so two
+        // of them can settle true and false while neither is contested. Join
+        // each claim's values to catch that. Grouped by claim id alone, so a
+        // claim bound at two versions is one claim, as in every other
+        // claim-keyed lookup in the library.
+        const claimValues = new Map<string, TCoreQuadrivalentValue>()
+        for (const variableId of referencedVariableIds) {
+            const variable = ctx.getVariable(variableId)
+            if (variable == null || !isClaimBound(variable)) continue
+            claimValues.set(
+                variable.claimId,
+                joinKnowledge(
+                    claimValues.get(variable.claimId) ?? null,
+                    propagation.variables[variableId] ?? null
+                )
+            )
+        }
+        const contestedClaimIds = [...claimValues]
+            .filter(([, value]) => value === CONTESTED)
+            .map(([claimId]) => claimId)
             .sort()
 
         const includeExpressionValues = options?.includeExpressionValues ?? true
@@ -586,6 +610,7 @@ export function evaluateArgument(
             conclusionTrue,
             premisesHoldConclusionFalse,
             contestedVariableIds,
+            contestedClaimIds,
             conclusionAttribution,
             claimAttribution,
             premiseSetSatisfiable,
