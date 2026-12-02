@@ -1688,9 +1688,9 @@ export class PremiseEngine<
      * satisfiability search, which evaluates once per row, about an eighth of
      * its time. The callbacks go through wrappers that look the engine's
      * field up on every call, as the methods did, so one replaced mid-call is
-     * honoured and each runs with the engine as `this`. `argument` is the
-     * engine's own object, never replaced. The premise id, root and managers
-     * are read once per call; nothing this library calls changes them.
+     * honoured and each runs with the engine as `this`. The argument, premise
+     * id, root and managers are read once per call; only a rollback or
+     * detaching replaces them, never during a read.
      */
     private asReadContext(): TPremiseReadContext<TExpr, TVar> {
         return {
