@@ -109,7 +109,15 @@ export function addStashedTokenUsage(
     }
     const previous = bucket.get(stageId)
     if (previous === undefined) {
-        bucket.set(stageId, { ...usage })
+        // Copy the fields one by one: the record may come from a provider,
+        // so it can hold `reasoning: undefined` or fields of its own, and
+        // neither may reach the reported usage.
+        const first: import("../llm/types.js").TLlmTokenUsage = {
+            input: usage.input,
+            output: usage.output,
+        }
+        if (usage.reasoning !== undefined) first.reasoning = usage.reasoning
+        bucket.set(stageId, first)
         return
     }
     const sum: import("../llm/types.js").TLlmTokenUsage = {

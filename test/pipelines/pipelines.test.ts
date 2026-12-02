@@ -1150,6 +1150,36 @@ describe("llmStage token usage across attempts", () => {
         expect(result.tokenUsage).toEqual(U2)
     })
 
+    it("reports only the usage fields, never a key holding undefined", async () => {
+        // A usage that passes the schema check can still carry
+        // `reasoning: undefined` or fields of the provider's own; neither may
+        // reach the stage's reported usage.
+        const events: TPipelineEvent[] = []
+        await executePipeline(
+            usagePipeline(usageStage()),
+            {},
+            {
+                llm: {
+                    respond: <T>() =>
+                        Promise.resolve({
+                            output: { value: 1 },
+                            tokenUsage: {
+                                input: 3,
+                                output: 4,
+                                reasoning: undefined,
+                                cached: 2,
+                            },
+                        } as unknown as TLlmResponse<T>),
+                },
+                onEvent: (event) => events.push(event),
+            }
+        )
+        const end = events.find(
+            (event) => event.kind === "stage:end" && event.stageId === "x"
+        ) as { tokenUsage?: object } | undefined
+        expect(Object.keys(end?.tokenUsage ?? {})).toEqual(["input", "output"])
+    })
+
     it("reports no usage when no response carried a well-formed one", async () => {
         const events: TPipelineEvent[] = []
         await executePipeline(
