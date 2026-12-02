@@ -1,31 +1,79 @@
-# Decide whether accepting a non-conditional conclusion root is the reader's assertion
+# Count a reader's acceptance of an `and` or `not` root as the reader's assertion
 
-## What was found
+## What and why
 
-Found by the fourth review of `2026-10-02-carry-a-reader-s-agreement-with-a-response-argument-into-the-argument-it-answers`, and reproduced on `feat/response-arguments` at `0e7b6ea3`.
+A reader can accept or reject each step (operator) of an argument. When a
+premise's root is `and` or `not` and the reader accepts it, evaluation takes
+that acceptance to force the operands: every operand of an accepted `and` is
+true, and the operand of an accepted `not` is false. At the conclusion's root,
+that forces the conclusion itself.
 
-When the conclusion premise's root is `and` or `not`, and the reader accepts that root operator and gives no variable values, evaluation reports the conclusion as reached on the argument's own merits:
+Attribution, the part of the result that says whether the conclusion was
+reached on the argument's own merits or because the reader said so
+(`conclusionAttribution`), counts only variable values as the reader's. So a
+reader who accepts the root of a conclusion `Q ∧ R`, and gives nothing else,
+gets `assertedByReader: false` and `reachedWithoutAssertion: true`: the
+argument is credited with a conclusion the reader simply agreed to. The same
+happens through a freeform supporting premise `Q ∧ R` with its root accepted
+and conclusion `Q`. Reproduced (on the branch where response arguments were
+built, commit `0e7b6ea3`) with these inputs:
 
-- conclusion `and(Q, R)`, one unrelated premise `M → N`, `operatorAssignments: { [conclusionRoot]: "accepted" }`, `variables: {}`: `conclusionTrue: true`, `conclusionAttribution: { assertedByReader: false, reachedWithoutAssertion: true }`;
-- the same with conclusion `not(C)`: the same result.
-- a freeform supporting premise `Q ∧ R` with its root accepted, conclusion `Q`, no values: also `assertedByReader: false`, `reachedWithoutAssertion: true`. Granting a non-conditional premise's step is itself an unconditional assertion.
+- conclusion `and(Q, R)`, one unrelated premise `M → N`,
+  `operatorAssignments: { [conclusionRoot]: "accepted" }`, no variable values:
+  `conclusionTrue: true`, `assertedByReader: false`,
+  `reachedWithoutAssertion: true`;
+- the same with conclusion `not(C)`: the same result;
+- a freeform supporting premise `Q ∧ R` with its root accepted, conclusion
+  `Q`, no values: the same result.
 
-An accepted `or` or `xor` conclusion root forces nothing on its own and does not show this (with no values the conclusion is unknown; with Q false it is true and counted as the reader's).
+The maintainer decided on 2026-12-02 that accepting an `and` or `not` root is
+the reader's assertion of what it forces, and that attribution must count it.
 
-## Why
+A related limit exists only because of this gap. Carrying a reader's answers
+from a response argument into the argument it answers (`carryAnswers`) carries
+an accepted step only at a conditional root (`implies`, `iff`) and reports any
+other as `nonConditionalRoot`, precisely so that a carried `and`/`not`
+acceptance could not be credited to the argument. Once attribution counts the
+acceptance, that refusal no longer protects anything.
 
-- Propagation reads an accepted `and` as "every child is true" and an accepted `not` as "the child is false" (`src/lib/core/evaluation/propagation.ts:281-300`). At the conclusion's root that asserts the conclusion itself.
-- Attribution counts only variable values as the reader's assertions (`isReaderAsserted`, `src/lib/core/evaluation/argument-evaluation.ts:455-457`).
-- The counterfactual withholds the conclusion's claim variables but keeps operator decisions (`:477-500`), so the accepted operator forces them back and the conclusion is still reached.
+## Product changes
 
-A conditional root (`P → Q`) does not show this, because the counterfactual withholds P and Q and nothing forces them back.
+- When a reader's acceptance of an `and` or `not` root is what makes the
+  conclusion true, the evaluation result reports the conclusion as the
+  reader's (`assertedByReader: true`) and not as reached on the argument's own
+  merits (`reachedWithoutAssertion: false`). This changes a result field
+  consumers may store, for inputs that can be written today, so it must be in
+  the release notes.
+- Accepting a conditional (`implies`, `iff`) root keeps counting as the
+  argument's merit, as it does now.
+- Carrying stops refusing an accepted `and`/`not` root, if spec confirms it is
+  then safe; otherwise that stays as it is and spec says why. (Assumption made
+  by the item's author, not the maintainer: the work is small enough to keep
+  in this item.)
 
-## What needs deciding
+## Out of scope
 
-Whether a reader accepting a non-conditional root, of the conclusion or of any freeform premise, has asserted what it forces. Treating a granted step as the argument's merit is intended for conditionals (`M → Q` with M true), and conditional and derivation roots do not show this. If yes, attribution should count it, for example by treating such an acceptance as a reader assertion of the conclusion's variables, or by withholding the decision in the counterfactual. If no, the current report stands and should be documented.
+- `or` and `xor` roots: an accepted one forces nothing on its own, and does not
+  show the problem.
+- Rejected operators: a rejection strikes its premise and asserts nothing; that
+  rule does not change.
+- Any change to what propagation forces.
 
-This is blocked on that decision, which is the maintainer's: it changes an evaluation result field for an input expressible today.
+## Constraints
 
-## Related
+- Attribution must keep reading the reader's assertions from what the reader
+  supplied; nothing the reader supplied may be credited to the argument (the
+  invariants in `AGENTS.md` on forced-true variables and on carried values).
+- Derivation premises and conditional roots must report exactly as they do now.
 
-The carrying item avoids the case: it carries a reinforce only at a conditional root (`implies` or `iff`), for the conclusion and for every freeform premise, and reports any other root as `nonConditionalRoot`. That was decided by the requester on the maintainer's behalf (the carrying spec's Notes, decision (d)). Deciding this item may let those reinforces be carried later.
+## References
+
+- Original request, preserved in git history before this rewrite — the
+  reviewer's reproduction and its line references.
+- `src/lib/core/evaluation/argument-evaluation.ts`: `isReaderAsserted` and the
+  reached-without-assertion run, where the gap is.
+- `src/lib/core/evaluation/propagation.ts`: how an accepted `and`/`not` forces
+  its operands.
+- `src/lib/core/response/carry.ts`: the `nonConditionalRoot` refusal.
+- `AGENTS.md`, the invariants on `forcedTrueVariableIds` and on carried values.
+- The maintainer's decision, in this item's comment of 2026-12-02.
