@@ -120,3 +120,7 @@
   `tokenUsage` of a conversation from `createConversation` added up `input`
   and `output` across turns and dropped `reasoning`. It now adds `reasoning`
   too, and has the key whenever any turn reported it.
+- **A stage that runs an `llmStage` inside it reports that stage's usage.**
+  A hand-written stage whose `run` calls an `llmStage`'s `run` with its own
+  context, where the inner stage has a different id, reported no usage on
+  its `stage:end`, and the pipeline total left it out. Both now include it.

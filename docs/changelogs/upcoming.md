@@ -150,3 +150,12 @@ every edit", "getSnapshot argument entry keeps its identity when unchanged",
 - `contestedClaimIds`'s documentation (type JSDoc, `docs/api-reference.md`,
   the skill's evaluation doc) now says a struck premise still counts for the
   values the reader assigned, not for values it would have derived.
+- `readStashedTokenUsage` (internal, `src/lib/pipelines/stage-primitives.ts`)
+  now takes only the stage context and sums every usage stashed for it,
+  whatever stage id it was stashed under. A context belongs to one stage run,
+  so this is still that run's usage, but an `llmStage` that a hand-written
+  stage runs under an id of its own (its own `cfg.id`, not the outer stage's)
+  is now counted on the outer stage's `stage:end` and in the pipeline total
+  instead of being dropped. Pinned by "counts usage of an llmStage a
+  hand-written stage runs under another id" in
+  `test/pipelines/pipelines.test.ts`.

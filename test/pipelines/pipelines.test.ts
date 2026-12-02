@@ -1180,6 +1180,43 @@ describe("llmStage token usage across attempts", () => {
         expect(Object.keys(end?.tokenUsage ?? {})).toEqual(["input", "output"])
     })
 
+    it("counts usage of an llmStage a hand-written stage runs under another id", async () => {
+        const inner = usageStage({ id: "inner" })
+        const outer: TStage<{ value: number }> = {
+            id: "outer",
+            dependsOn: [],
+            outputSchema: valueSchema,
+            run: (ctx) => inner.run(ctx),
+        }
+        const events: TPipelineEvent[] = []
+        const result = await executePipeline(
+            buildPipeline<number>({
+                stages: [outer],
+                finalize: { dependsOn: [optional("outer")], run: () => 1 },
+            }),
+            {},
+            {
+                llm: createMockLlmProvider({
+                    responses: {
+                        x: [
+                            {
+                                kind: "ok",
+                                output: { value: 1 },
+                                tokenUsage: { input: 10, output: 1 },
+                            },
+                        ],
+                    },
+                }),
+                onEvent: (event) => events.push(event),
+            }
+        )
+        const end = events.find(
+            (event) => event.kind === "stage:end" && event.stageId === "outer"
+        )
+        expect(end).toMatchObject({ tokenUsage: { input: 10, output: 1 } })
+        expect(result.tokenUsage).toEqual({ input: 10, output: 1 })
+    })
+
     it("puts only the usage fields on the llm-call event", async () => {
         const events: TPipelineEvent[] = []
         await executePipeline(

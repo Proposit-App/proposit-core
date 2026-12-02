@@ -201,7 +201,7 @@ export async function runOneStage(
         output: unknown,
         outputPresent: boolean
     ): void => {
-        const tokenUsage = readStashedTokenUsage(ctx, stage.id)
+        const tokenUsage = readStashedTokenUsage(ctx)
         state.records.set(
             stage.id,
             tokenUsage !== undefined

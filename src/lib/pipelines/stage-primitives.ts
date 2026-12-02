@@ -168,11 +168,25 @@ export function sumTokenUsage(
     return sum
 }
 
+/**
+ * Everything the stage run behind `ctx` stashed, summed over every stage id
+ * it was stashed under. A context belongs to one stage run, so this is that
+ * run's usage; summing across ids also counts an `llmStage` that a
+ * hand-written stage runs under an id of its own.
+ */
 export function readStashedTokenUsage(
-    ctx: TStageContext,
-    stageId: string
+    ctx: TStageContext
 ): import("../llm/types.js").TLlmTokenUsage | undefined {
-    return TOKEN_USAGE_CHANNELS.get(ctx)?.get(stageId)
+    const bucket = TOKEN_USAGE_CHANNELS.get(ctx)
+    if (bucket === undefined) return undefined
+    let total: import("../llm/types.js").TLlmTokenUsage | undefined
+    for (const usage of bucket.values()) {
+        total =
+            total === undefined
+                ? copyTokenUsage(usage)
+                : sumTokenUsage(total, usage)
+    }
+    return total
 }
 
 /**
