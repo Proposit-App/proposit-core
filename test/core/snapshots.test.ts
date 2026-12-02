@@ -16,7 +16,14 @@ import type { TExpressionInput } from "../../src/lib/core/expression-manager"
 import { DEFAULT_CHECKSUM_CONFIG } from "../../src/lib/checksum-config"
 import type { TOptionalChecksum } from "../../src/lib/schemata/shared"
 import { DEFAULT_POSITION_CONFIG } from "../../src/lib/utils/position"
-import { ARG, aLib, makeVar } from "./fixtures"
+import {
+    ARG,
+    aLib,
+    makeOpExpr,
+    makePremise,
+    makeVar,
+    makeVarExpr,
+} from "./fixtures"
 
 describe("ExpressionManager — snapshot and fromSnapshot", () => {
     it("round-trips an empty manager", () => {
@@ -594,6 +601,124 @@ describe("PremiseEngine — resetting in place from a snapshot", () => {
         expect(reset.deleteExpressionsUsingVariable("v1").result).toHaveLength(
             1
         )
+    })
+})
+
+describe("PremiseEngine — detached", () => {
+    function attachedPremise() {
+        const eng = new ArgumentEngine(ARG, aLib(), { behavior: "permissive" })
+        eng.addVariable(makeVar("v1", "P"))
+        eng.addVariable(makeVar("v2", "Q"))
+        const { result: source } = eng.createPremiseWithId("p1")
+        source.addExpression(makeVarExpr("e1", "v1", { premiseId: "p1" }))
+        const variables = VariableManager.fromSnapshot(eng.snapshot().variables)
+        const index = new Map<string, string>()
+        const pe = PremiseEngine.fromSnapshot(
+            source.snapshot(),
+            ARG,
+            variables,
+            index
+        )
+        return { pe, variables, index }
+    }
+
+    const expression = (id: string, fields: Record<string, unknown>) =>
+        ({
+            id,
+            argumentId: ARG.id,
+            argumentVersion: ARG.version,
+            premiseId: "p1",
+            ...fields,
+        }) as never
+
+    it("a standalone premise engine is not detached", () => {
+        expect(attachedPremise().pe.detached).toBe(false)
+        expect(makePremise().detached).toBe(false)
+    })
+
+    it("a detached premise refuses every edit", () => {
+        const { pe, index } = attachedPremise()
+        pe.detach()
+        expect(pe.detached).toBe(true)
+        const before = pe.snapshot()
+        const indexBefore = [...index.entries()]
+        const variableExpr = expression("x1", {
+            type: "variable",
+            variableId: "v2",
+            parentId: null,
+        })
+        const edits: [string, () => unknown][] = [
+            [
+                "addExpression",
+                () =>
+                    pe.addExpression(
+                        makeVarExpr("x1", "v2", { premiseId: "p1" })
+                    ),
+            ],
+            ["appendExpression", () => pe.appendExpression(null, variableExpr)],
+            [
+                "addExpressionRelative",
+                () => pe.addExpressionRelative("e1", "after", variableExpr),
+            ],
+            [
+                "insertExpression",
+                () =>
+                    pe.insertExpression(
+                        makeOpExpr("x2", "not", { premiseId: "p1" }),
+                        "e1"
+                    ),
+            ],
+            [
+                "updateExpression",
+                () => pe.updateExpression("e1", { variableId: "v2" }),
+            ],
+            ["removeExpression", () => pe.removeExpression("e1", true)],
+            ["reparentExpression", () => pe.reparentExpression("e1", "e1", 0)],
+            [
+                "wrapExpression",
+                () =>
+                    pe.wrapExpression(
+                        expression("x3", {
+                            type: "operator",
+                            operator: "and",
+                            parentId: null,
+                        }),
+                        variableExpr,
+                        "e1"
+                    ),
+            ],
+            ["wrapInFormula", () => pe.wrapInFormula("e1", "x4")],
+            ["toggleNegation", () => pe.toggleNegation("e1")],
+            ["changeOperator", () => pe.changeOperator("e1", "or")],
+            [
+                "deleteExpressionsUsingVariable",
+                () => pe.deleteExpressionsUsingVariable("v1"),
+            ],
+            ["setExtras", () => pe.setExtras({ label: "x" })],
+            ["updateExtras", () => pe.updateExtras({ label: "x" })],
+            ["loadExpressions", () => pe.loadExpressions([])],
+        ]
+        for (const [name, edit] of edits) {
+            expect(edit, name).toThrow(/detached property is true/)
+            expect(pe.snapshot(), name).toEqual(before)
+        }
+        expect([...index.entries()]).toEqual(indexBefore)
+    })
+
+    it("a detached premise keeps answering reads", () => {
+        const { pe, variables } = attachedPremise()
+        const reads = () => ({
+            id: pe.getId(),
+            data: pe.toPremiseData(),
+            expressions: pe.getExpressions(),
+            variables: pe.getVariables(),
+            checksum: pe.checksum(),
+        })
+        const before = reads()
+        pe.detach()
+        expect(reads()).toEqual(before)
+        variables.removeVariable("v1")
+        expect(pe.getVariables()).toEqual(before.variables)
     })
 })
 

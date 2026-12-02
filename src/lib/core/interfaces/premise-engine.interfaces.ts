@@ -546,6 +546,16 @@ export interface TPremiseIdentity<
      */
     getId(): string
     /**
+     * True once the premise this object stands for has been removed from
+     * the argument that held it, by `removePremise` or by a rollback to a
+     * state without it. A detached premise throws on every edit, naming
+     * this property; its reads keep describing the premise as it was when
+     * it left. A premise kept by a rollback, or restored by a failed edit's
+     * rollback, is not detached, and neither is a premise engine built on
+     * its own.
+     */
+    readonly detached: boolean
+    /**
      * Returns a serializable premise representation containing only
      * identity/metadata and checksum. Use `getRootExpressionId()`,
      * `getExpressions()`, `getReferencedVariableIds()` for runtime state.

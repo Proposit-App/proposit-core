@@ -1,4 +1,5 @@
 Accessor lib.ArgumentEngine.behavior (get)
+Accessor lib.PremiseEngine.detached (get)
 Class extensions/basics.BasicsArgumentParser
 Class extensions/chat-completions.NonRetryableLlmError
 Class extensions/chat-completions.QuotaExhaustedLlmError
@@ -5627,6 +5628,7 @@ Property lib.TPremiseEngineSnapshot.premise
 Property lib.TPremiseEngineSnapshot.rootExpressionId
 Property lib.TPremiseEvaluation.evaluate.options.requireExactCoverage
 Property lib.TPremiseEvaluation.evaluate.options.strictUnknownKeys
+Property lib.TPremiseIdentity.detached
 Property lib.TPremiseSetSatisfiabilityInput.forcedTrueVariableIds
 Property lib.TPremiseSetSatisfiabilityInput.freeVariableIds
 Property lib.TPremiseSetSatisfiabilityInput.premises

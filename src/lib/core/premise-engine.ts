@@ -133,6 +133,9 @@ export class PremiseEngine<
     private variableIdsCallback?: () => Set<string>
     private argumentValidateCallback?: () => TInvariantValidationResult
     private insideValidation = false
+    // Set by `detach` when the argument drops this premise; read through the
+    // public `detached` getter.
+    private removedFromArgument = false
 
     constructor(
         premise: TOptionalChecksum<TPremise>,
@@ -166,6 +169,47 @@ export class PremiseEngine<
      */
     public getPositionConfig(): TCorePositionConfig {
         return this.expressions.getPositionConfig()
+    }
+
+    /**
+     * True once the premise this object stands for has been removed from
+     * the argument that held it, by `removePremise` or by a rollback to a
+     * state without it. A detached premise refuses every edit with an
+     * error, and its reads keep describing the premise as it was when it
+     * left. A premise engine built on its own is never detached.
+     */
+    public get detached(): boolean {
+        return this.removedFromArgument
+    }
+
+    /**
+     * Cuts this premise engine off from the argument that held it: it gets
+     * its own copy of the variables as they are now, stops using the
+     * argument's expression index and callbacks, and refuses every edit
+     * from then on. Called by the owning `ArgumentEngine` when the premise
+     * leaves it. Detaching twice does nothing.
+     *
+     * @internal
+     */
+    public detach(): void {
+        if (this.removedFromArgument) return
+        this.variables = VariableManager.fromSnapshot(this.variables.snapshot())
+        this.expressionIndex = undefined
+        this.onMutate = undefined
+        this.mutationFollowUp = undefined
+        this.circularityCheck = undefined
+        this.emptyBoundPremiseCheck = undefined
+        this.variableIdsCallback = undefined
+        this.argumentValidateCallback = undefined
+        this.removedFromArgument = true
+    }
+
+    private assertAttached(): void {
+        if (this.removedFromArgument) {
+            throw new Error(
+                `Premise "${this.premise.id}" is no longer part of its argument (its detached property is true): it was removed and can no longer be changed.`
+            )
+        }
     }
 
     public setOnMutate(callback: (() => void) | undefined): void {
@@ -268,6 +312,7 @@ export class PremiseEngine<
     }
 
     protected withValidation<T>(fn: () => T): T {
+        this.assertAttached()
         if (this.insideValidation) {
             return fn()
         }
@@ -1584,6 +1629,7 @@ export class PremiseEngine<
      * since restoration paths trust existing data completely.
      */
     public loadExpressions(expressions: TExpressionInput<TExpr>[]): void {
+        this.assertAttached()
         this.expressions.loadExpressions(expressions)
 
         // Rebuild root and variable tracking after bulk load.
@@ -1757,7 +1803,8 @@ export class PremiseEngine<
      * Puts this premise engine in exactly the state `fromSnapshot` gives a
      * new one built from the same arguments, keeping only its identity and
      * the callbacks its argument wired. Its checksums are recomputed on the
-     * next read, and it is no longer detached. `fromSnapshot` itself builds
+     * next read, and it is no longer detached: a rollback uses this to bring
+     * back a premise the failed edit had removed. `fromSnapshot` itself builds
      * through this method, so the two cannot drift apart.
      *
      * @internal
@@ -1791,6 +1838,7 @@ export class PremiseEngine<
         this.cachedMetaChecksum = undefined
         this.cachedDescendantChecksum = undefined
         this.cachedCombinedChecksum = undefined
+        this.removedFromArgument = false
     }
 
     /**
