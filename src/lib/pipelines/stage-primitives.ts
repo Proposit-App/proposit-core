@@ -1,8 +1,9 @@
 // Leaf definitions shared by the stage helpers, the stage runner and the
 // scheduler: the retry policy and its reasons, the errors a stage run can
-// end in, the token-usage side channel, and the clock. Kept in a module of
-// its own that imports only types, so the modules that use these can import
-// them without importing each other.
+// end in, the token-usage side channel and its helpers, and the clock. Kept
+// in a module of its own that imports nothing from the other pipeline modules
+// (only their types, the usage schema and `typebox`), so the modules that use
+// these can import them without importing each other.
 
 import { Value } from "typebox/value"
 import type { TStageContext } from "./types.js"
