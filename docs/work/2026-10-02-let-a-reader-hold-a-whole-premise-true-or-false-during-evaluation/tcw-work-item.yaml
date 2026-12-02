@@ -4,5 +4,5 @@ stage: request
 priority: medium
 effort: medium
 complexity: high
-tags: [product]
-blocked-by: [proposit-core.work/2026-10-02-carry-a-reader-s-agreement-with-a-response-argument-into-the-argument-it-answers]
+tags:
+- product
