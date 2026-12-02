@@ -41,3 +41,19 @@ before the rollback, and will switch to the engine method once it exists.
   described above. Asked for reference material; none beyond this description.
 - The method name is only a suggestion (for example
   `retargetDerivationPremise(premiseId, claimId)`); the spec decides the API.
+
+## Added 2026-12-02
+
+A backlog audit at v6.0.3 confirmed the gap: no method changes
+`derivedClaimId`, `setExtras` restores the old one, and the consumer's
+snapshot-and-`rollback` workaround still works only because rollback does not
+check the claim library. Two questions the request does not raise, for spec:
+
+- The variable in the consequent position is bound to the old claim, and the
+  Evaluable and Derivable validators require it to be bound to
+  `derivedClaimId`. Changing only `derivedClaimId` leaves a premise that fails
+  those tiers. Spec decides whether the method also rebinds that variable
+  (which may be shared with other premises) or leaves that to the caller.
+- If the target claim already has a derivation premise, the change makes a
+  second one for that claim, which the Evaluable tier reports. Spec decides
+  whether the method refuses that case.

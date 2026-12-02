@@ -1,6 +1,7 @@
 tcw-version: 4.0.0
 title: Let a caller point a derivation premise at a different claim
-stage: request
+stage: spec
 priority: medium
 effort: low
-tags: [product]
+tags:
+- product
