@@ -152,7 +152,7 @@ whenever a changeset carries roles, which every role change does.
    subscribers. `createPremiseWithId`, which already records the variable
    through its own changeset and `finalizeChanges`, calls a private variant
    that does the creation without the recording, so creating a derivation
-   premise still notifies exactly once. `populateFrom`
+   premise notifies no more often than before. `populateFrom`
    (`src/lib/grammar/populate-from.ts:145`) calls the public method and so
    gains one notification per variable it creates, each followed by a
    correct snapshot.
@@ -182,7 +182,12 @@ for the patch case), and each of 1-3 fails on `63fa0aeb`.
    explicit `flushChecksums()`. A second call for the same claim notifies no
    one and leaves `getSnapshot()` the same object.
 4. `createPremise` with type `"derivation"` for a claim the argument has no
-   variable for notifies a subscriber exactly once (unchanged).
+   variable for notifies a subscriber as many times as it does for a claim
+   that already has one: creating the variable adds no notification.
+   (Corrected during implementation: this spec first said "exactly once",
+   but the call already notifies twice at `63fa0aeb`, once from
+   `finalizeChanges` and once from the premise's own mutation callback when
+   the naked-Q expression is appended. That count is unchanged.)
 5. After a premise `setExtras` with a field outside the checksum
    configuration, `getSnapshot().argument` is the same object (`toBe`) as
    before the call, while that premise's entry is a new object.

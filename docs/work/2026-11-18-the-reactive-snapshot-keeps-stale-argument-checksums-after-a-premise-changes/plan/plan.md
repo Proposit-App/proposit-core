@@ -103,7 +103,11 @@ Test first, in `test/core/reactive.test.ts`:
 - "does nothing when ensureClaimBoundVariable finds the variable": second call
   for the same claim; no notification; `getSnapshot()` `toBe` the previous
   snapshot.
-- "notifies once when a derivation premise creates its claim's variable":
+- (As built: "adds no notification when a derivation premise creates its
+  claim's variable", comparing the count with and without the variable
+  already present, because the call notifies twice already; see the
+  implement round.) Originally planned as "notifies once when a derivation
+  premise creates its claim's variable":
   `createPremise({ type: "derivation", derivedClaimId: "claim-2" })`, one
   notification. (Passes before and after; it guards the private variant.)
 
