@@ -44,6 +44,7 @@ import type {
     TStageOutcomeRecord,
     TExecuteStageDeps,
     TRetrievedResponse,
+    TLlmResponse,
 } from "../../src/lib/index.js"
 import { QuotaExhaustedLlmError } from "../../src/extensions/openai/index.js"
 // Package-internal seam fns — imported directly from stage-helpers (NOT
@@ -1113,6 +1114,62 @@ describe("llmStage token usage across attempts", () => {
             (event) => event.kind === "stage:end" && event.stageId === "x"
         )
         expect(end).toMatchObject({ status: "skipped", tokenUsage: U1 })
+    })
+
+    it("ignores a missing or malformed usage on a returned response", async () => {
+        // A provider written in plain JavaScript, or one that casts past the
+        // type, can return a response whose usage is absent or not a usage
+        // record. The stage must still succeed, counting only well-formed
+        // usage, rather than reporting NaN or failing.
+        const returned: unknown[] = [undefined, { input: "x" }, U2]
+        const events: TPipelineEvent[] = []
+        const result = await executePipeline(
+            usagePipeline(
+                usageStage({ retry: { backoffMs: 0, maxAttempts: 3 } })
+            ),
+            {},
+            {
+                llm: {
+                    respond: <T>() => {
+                        const tokenUsage = returned.shift()
+                        const output =
+                            returned.length === 0 ? { value: 1 } : { wrong: 1 }
+                        return Promise.resolve({
+                            output,
+                            tokenUsage,
+                        } as unknown as TLlmResponse<T>)
+                    },
+                },
+                onEvent: (event) => events.push(event),
+            }
+        )
+        const end = events.find(
+            (event) => event.kind === "stage:end" && event.stageId === "x"
+        )
+        expect(end).toMatchObject({ status: "completed", tokenUsage: U2 })
+        expect(result.tokenUsage).toEqual(U2)
+    })
+
+    it("reports no usage when no response carried a well-formed one", async () => {
+        const events: TPipelineEvent[] = []
+        await executePipeline(
+            usagePipeline(usageStage()),
+            {},
+            {
+                llm: {
+                    respond: <T>() =>
+                        Promise.resolve({
+                            output: { value: 1 },
+                        } as unknown as TLlmResponse<T>),
+                },
+                onEvent: (event) => events.push(event),
+            }
+        )
+        const end = events.find(
+            (event) => event.kind === "stage:end" && event.stageId === "x"
+        )
+        expect(end).toMatchObject({ status: "completed" })
+        expect(end).not.toHaveProperty("tokenUsage")
     })
 })
 

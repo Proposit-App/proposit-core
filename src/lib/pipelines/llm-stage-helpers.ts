@@ -93,7 +93,18 @@ function classifyError(err: unknown): TRetryReason | "non_retryable" {
  */
 function usageCarriedBy(err: unknown): TLlmTokenUsage | undefined {
     if (typeof err !== "object" || err === null) return undefined
-    const usage = (err as { tokenUsage?: unknown }).tokenUsage
+    return wellFormedUsage((err as { tokenUsage?: unknown }).tokenUsage)
+}
+
+/**
+ * The value itself when it is a well-formed usage record, otherwise
+ * `undefined`. Both a returned response's usage and a thrown error's pass
+ * through it before being added to the stage's total: the type promises a
+ * record, but a provider written in plain JavaScript, or one that casts past
+ * the type, can hand back anything, and a missing field would turn the
+ * running total into `NaN`.
+ */
+function wellFormedUsage(usage: unknown): TLlmTokenUsage | undefined {
     return Value.Check(LlmTokenUsageSchema, usage) ? usage : undefined
 }
 
@@ -581,7 +592,10 @@ async function runLlmStageAttempt<TOutput>(
         const response = await ctx.llm.respond<TOutput>(req)
         // Every response counts toward the stage's usage, whatever the
         // output check below decides: a rejected answer was spent too.
-        addStashedTokenUsage(ctx, cfg.id, response.tokenUsage)
+        const responseUsage = wellFormedUsage(response.tokenUsage)
+        if (responseUsage !== undefined) {
+            addStashedTokenUsage(ctx, cfg.id, responseUsage)
+        }
 
         // Completion-time fallback: if the provider surfaced an id but did
         // NOT fire the mid-flight callback (the synchronous / poll paths),
