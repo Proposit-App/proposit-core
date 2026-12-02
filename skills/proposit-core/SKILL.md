@@ -42,6 +42,7 @@ It has no notion of users, sessions or storage. It ships no user interface and n
 - **`respondsTo` is not an extra.** It is fixed when the engine is built and changed only by `rebaseResponse`. `getExtras()` leaves it out, `setExtras` keeps it, and `setExtras({ respondsTo })` throws.
 - **Carry agreement, don't copy it.** A reader's agreement with a response's links reaches the argument it answers through `carryAnswers` and `mergeCarriedInput`, one step at a time. Carried values must go into `variables` and `operatorAssignments` like the reader's own, or attribution credits the argument with a value the reader supplied.
 - **Count a response's links by what they reach, not by variable.** Two links can bind two different occurrences of one claim. The checks treat them as one thing, and `validateLinks` reports the pair as `LINK_SAME_CLAIM` information. Code that counts or groups links by claim must merge such pairs the same way.
+- **A removed premise's object stops working.** After `removePremise`, the `PremiseEngine` you held is detached: `detached` is `true`, reads still work, and every edit throws. A failed edit or a `rollback` keeps the objects of premises that survive, so only a premise that left the argument needs `getPremise` again.
 - **Absent is not the same as `null`.** A checksum covers a field whenever the key is present. Never store `null`, `false` or `undefined` for an optional field that is unset, such as `enthymeme`; remove the key instead.
 
 ## Where to look

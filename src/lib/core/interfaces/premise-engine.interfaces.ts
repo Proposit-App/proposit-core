@@ -36,6 +36,11 @@ import type { TPremiseEngineSnapshot } from "../premise-engine.js"
 
 /**
  * Single-premise expression tree mutations.
+ *
+ * Every method here throws when the premise is detached (see
+ * `TPremiseIdentity.detached`). A mutation that throws for any reason is
+ * undone completely: the premise, its checksums and the argument's
+ * expression index are left as they were before the call.
  */
 export interface TExpressionMutations<
     TArg extends TCoreArgument = TCoreArgument,
@@ -574,6 +579,7 @@ export interface TPremiseIdentity<
      *
      * @param extras - The new extras record.
      * @returns The new extras record and a changeset with the modified premise.
+     * @throws {Error} If the premise is detached.
      */
     setExtras(
         extras: Record<string, unknown>
@@ -583,6 +589,7 @@ export interface TPremiseIdentity<
      *
      * @param updates - Key-value pairs to merge into the current extras.
      * @returns The merged extras record and a changeset with the modified premise.
+     * @throws {Error} If the premise is detached.
      */
     updateExtras(
         updates: Record<string, unknown>
