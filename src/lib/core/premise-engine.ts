@@ -1309,6 +1309,31 @@ export class PremiseEngine<
         this.markDirty()
     }
 
+    /**
+     * Internal helper: points this derivation premise at another claim by
+     * replacing its `derivedClaimId`, and marks it dirty. Used only by
+     * `ArgumentEngine.retargetDerivationPremise`, which checks the claim,
+     * rebinds the consequent variable when that is safe, and records the
+     * change. The premise entity is private to this engine, and `setExtras`
+     * deliberately keeps the field, so this is the one way to change it.
+     * Does not call the mutation callback: the argument engine reports the
+     * change itself.
+     *
+     * @internal
+     */
+    setDerivedClaimId(claimId: string): void {
+        if (this.premise.type !== "derivation") {
+            throw new Error(
+                `Premise "${this.premise.id}" is not a derivation premise.`
+            )
+        }
+        this.premise = {
+            ...this.premise,
+            derivedClaimId: claimId,
+        } as TOptionalChecksum<TPremise>
+        this.markDirty()
+    }
+
     public getId(): string {
         return this.premise.id
     }

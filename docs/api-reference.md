@@ -48,11 +48,32 @@ Same as `createPremise` but accepts an explicit `id` as the first argument inste
 
 ---
 
+### `retargetDerivationPremise(premiseId, claimId)` → `TCoreMutationResult<TPremise>`
+
+Points a derivation premise at another claim: its `derivedClaimId` becomes `claimId`. Everything else about the premise is kept: its id, type, extra fields (such as a title), its own premise-bound variable, and every expression. The antecedent is not rebuilt for the new claim; call `populateFromCitations` or `populateFromAxioms` for that.
+
+**The concluded variable.** The variable in the consequent slot (the root of a naked-Q premise, or the second child of an `implies` or `iff` root) is moved to `claimId`, at the claim's current version, only when that cannot change any other premise: it is bound to the old derived claim, and no other expression in the argument names it. **A consequent variable that another expression also uses is left bound to the old claim, for you to rebind with `updateVariable`**, which moves every premise that uses it. Until you do, `validate("evaluable")` reports E-5 and `validate("derivable")` reports D-1 for the premise. Rebinding first and retargeting second reaches the same state. A consequent already bound to `claimId`, or one that cannot be found because the premise is malformed, is left alone.
+
+**A claim that already has a derivation premise is not refused.** The argument then has two derivation premises for that claim, which the Evaluable tier reports as E-6 for both, exactly as when such a premise is created with `createPremise`. `removeDuplicateDerivationPremises` resolves it. This follows the engine's rule that a mutation throws only on a Structural violation.
+
+Returns the premise's data after the change, and a changeset listing the premise (with its recomputed checksum) under `premises.modified` and, when the concluded variable was moved, that variable under `variables.modified`. Subscribers are notified once. Retargeting to the claim the premise already derives changes nothing and returns an empty changeset.
+
+Throws:
+
+- `CREATE_DERIVATION_CLAIM_NOT_FOUND` (an `InvariantViolationError`) — when `claimId` is not in the claim library. Nothing changes.
+- `Error` — when no premise has `premiseId`, or the premise is not a derivation premise.
+
+_Since v6.1.0._
+
+---
+
 ### `ensureClaimBoundVariable(claimId)` → `TClaimBoundVariable`
 
 Idempotent lookup-or-create for a claim-bound variable. If a claim-bound variable for `claimId` already exists in this argument, it is returned as-is. Otherwise a new variable is created with a fresh UUID, the current version of the claim from the `ClaimLibrary`, and an auto-generated symbol (`"P0"`, `"P1"`, ...) with collision avoidance.
 
 Used internally by derivation premise initialization but also available to callers that need to pin a claim as a propositional variable without creating a full premise.
+
+Creating a variable is an edit like any other: the argument's checksums are recomputed on the next read, the reactive snapshot (`getSnapshot`) lists the variable, and subscribers are notified once. Finding an existing variable changes nothing and notifies no one. The method returns the variable rather than a changeset, so a caller that persists changesets records a created variable itself.
 
 Throws `CLAIM_NOT_FOUND` when `claimId` is not present in the claim library.
 
@@ -485,7 +506,7 @@ Returns the argument's extra metadata (all fields except `id`, `version`, `respo
 
 ### `setExtras(extras)` → `TCoreMutationResult<Record<string, unknown>>`
 
-Replaces all extra metadata on the argument. Structural fields (`id`, `version`, `respondsTo`, checksums) are preserved and cannot be overwritten. Throws if `extras` has a `respondsTo` key: dropping it would silently turn a response into a standard argument, and setting it would bypass every check a response is built under. Only `rebaseResponse` changes it. Returns the new extras and a changeset with the updated argument in `changes.argument`.
+Replaces all extra metadata on the argument. Structural fields (`id`, `version`, `respondsTo`, checksums) are preserved and cannot be overwritten. Throws if `extras` has a `respondsTo` key: dropping it would silently turn a response into a standard argument, and setting it would bypass every check a response is built under. Only `rebaseResponse` changes it. Returns the new extras and a changeset with the updated argument in `changes.argument`. Subscribers are notified, and the reactive snapshot shows the new extras.
 
 A key whose value is `undefined` is **dropped**, not stored. Clearing a field
 therefore restores the exact shape — and the exact checksum — the entity had
@@ -508,6 +529,8 @@ Registers a listener that is called synchronously after every mutation (includin
 ### `getSnapshot()` → `TReactiveSnapshot`
 
 Returns a `TReactiveSnapshot` with structurally-shared sub-objects. Unchanged slices keep the same object reference between calls, enabling fine-grained React selectors via `useSyncExternalStore`. The snapshot is lazily rebuilt only when dirty regions exist.
+
+The `argument` entry is what `getArgument()` returns, checksums included. Those checksums cover every premise, variable and the conclusion role, so the entry is a new object after nearly every edit to the argument's content; it keeps its identity only while every one of its fields is unchanged.
 
 ---
 
@@ -1413,13 +1436,15 @@ _Added in v1.0._ The pre-1.0 `ManagedDerivationPremiseEngine` subclass and its `
 
 ### `populateFromCitations(derivedClaimId, citationLib)` → `TPopulateResult`
 
-Factory that constructs the per-claim derivation premise's expression tree in its **fully populated** form from the relevant citation connections, and **atomically replaces** the existing naked-Q tree. The first parameter is the **derived claim's id**, not the premise id: the engine finds the derivation premise whose `derivedClaimId` matches, and throws if there is none.
+Factory that constructs the per-claim derivation premise's expression tree in its **fully populated** form from the relevant citation connections, and **replaces** the existing naked-Q tree. The first parameter is the **derived claim's id**, not the premise id: the engine finds the derivation premise whose `derivedClaimId` matches, and throws if there is none.
 
 - `n = 0` citation connections — `kind: 'no-op'`; the premise stays in naked-Q form.
 - `n = 1` citation connection — produces `IMPLIES(VariableExpression(S1), VariableExpression(Q))` (D-2 single-citation form).
 - `n ≥ 2` citation connections — produces `IMPLIES(formula(OR(VariableExpression(S1), …, VariableExpression(Sn))), VariableExpression(Q))` (D-1 populated form; the `formula` buffer between `IMPLIES` and `OR` is inserted by AN-1 in `assistive` behavior).
 
 For each connection, calls `engine.ensureClaimBoundVariable(supportingClaimId)` to materialize the claim-bound variable.
+
+The rebuild is not atomic for subscribers: removing the naked root and adding each expression of the new tree notifies every listener, as does each supporting variable created. A listener that reads `getSnapshot()` meanwhile sees the tree empty or partly built. Code that reads the engine after the call returns sees only the finished tree.
 
 Return shape (`TPopulateResult`):
 
@@ -1926,13 +1951,13 @@ A stored variable with more than one kind of reference fails to load through `fr
 
 ### Derivation premise errors
 
-| Code                                          | When thrown                                                                                                                     |
-| --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| `DERIVATION_ROOT_OPERATOR_INVALID`            | S-14. Mutation would set a `type: "derivation"` premise's root operator to anything other than `variable`, `implies`, or `iff`. |
-| `CREATE_DERIVATION_REQUIRES_DERIVED_CLAIM_ID` | `createPremise({ type: "derivation" })` called without `derivedClaimId`.                                                        |
-| `CREATE_DERIVATION_CLAIM_NOT_FOUND`           | `createPremise({ type: "derivation", derivedClaimId })` but claim is not in the library.                                        |
-| `CLAIM_NOT_FOUND`                             | `ensureClaimBoundVariable(claimId)` but claim is not in the library.                                                            |
-| `LEGACY_PREMISE_MISSING_TYPE`                 | Snapshot restore encountered a premise record without the `type` field (pre-v0.11 data). Use this as a migration trigger.       |
+| Code                                          | When thrown                                                                                                                                     |
+| --------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `DERIVATION_ROOT_OPERATOR_INVALID`            | S-14. Mutation would set a `type: "derivation"` premise's root operator to anything other than `variable`, `implies`, or `iff`.                 |
+| `CREATE_DERIVATION_REQUIRES_DERIVED_CLAIM_ID` | `createPremise({ type: "derivation" })` called without `derivedClaimId`.                                                                        |
+| `CREATE_DERIVATION_CLAIM_NOT_FOUND`           | `createPremise({ type: "derivation", derivedClaimId })` or `retargetDerivationPremise(premiseId, claimId)` but the claim is not in the library. |
+| `CLAIM_NOT_FOUND`                             | `ensureClaimBoundVariable(claimId)` but claim is not in the library.                                                                            |
+| `LEGACY_PREMISE_MISSING_TYPE`                 | Snapshot restore encountered a premise record without the `type` field (pre-v0.11 data). Use this as a migration trigger.                       |
 
 The pre-1.0 codes `DERIVATION_TYPE_MISMATCH`, `DERIVATION_STRUCTURE_INVALID`, `DERIVATION_STRUCTURE_INVALID_AT_EVALUATION`, `DERIVATION_CONSEQUENT_LOCKED`, and `DERIVATION_ANTECEDENT_NON_EMPTY` are **removed in v1.0**. The conditions they covered are now handled by:
 

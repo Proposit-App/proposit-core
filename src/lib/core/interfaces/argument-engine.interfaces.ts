@@ -184,6 +184,52 @@ export interface TPremiseCrud<
         TArg
     >
     /**
+     * Points a derivation premise at another claim: its `derivedClaimId`
+     * becomes `claimId`. Everything else about the premise is kept — its
+     * id, type, extra fields, its own premise-bound variable, and every
+     * expression, antecedent included. The antecedent is not rebuilt for
+     * the new claim; `populateFromCitations` / `populateFromAxioms` do that.
+     *
+     * **The concluded variable.** The variable in the consequent slot (the
+     * root of a naked-Q premise, or the second child of an `implies` / `iff`
+     * root) is rebound to `claimId`, at the claim's current version, only
+     * when that cannot change any other premise: it is bound to the old
+     * derived claim and no other expression in the argument names it.
+     * **A consequent variable another expression also uses is left bound to
+     * the old claim, for the caller to rebind with `updateVariable`** (which
+     * moves every premise that uses it). Until then `validate("evaluable")`
+     * reports E-5 and `validate("derivable")` reports D-1 for the premise.
+     * Rebinding first and retargeting second reaches the same state. A
+     * consequent already bound to `claimId`, or one that cannot be found, is
+     * left alone.
+     *
+     * **A claim that already has a derivation premise is not refused.** The
+     * argument then has two derivation premises for that claim, which the
+     * Evaluable tier reports as E-6 for both, as it does when such a premise
+     * is created with `createPremise`; `removeDuplicateDerivationPremises`
+     * resolves it.
+     *
+     * Retargeting to the claim the premise already derives changes nothing
+     * and returns an empty changeset.
+     *
+     * @param premiseId - The derivation premise to change.
+     * @param claimId - The claim it should derive.
+     * @returns The premise's data after the change, and a changeset listing
+     *   the premise (with its recomputed checksum) under `premises.modified`
+     *   and, when the concluded variable was rebound, that variable under
+     *   `variables.modified`.
+     * @throws `InvariantViolationError(CREATE_DERIVATION_CLAIM_NOT_FOUND)`
+     *   when `claimId` is not in the claim library.
+     * @throws `Error` when no premise has `premiseId`, or the premise is not
+     *   a derivation premise.
+     *
+     * @since 6.1.0
+     */
+    retargetDerivationPremise(
+        premiseId: string,
+        claimId: string
+    ): TCoreMutationResult<TPremise, TExpr, TVar, TPremise, TArg>
+    /**
      * Removes a premise and reassigns any role assignments that
      * reference it.
      *
@@ -435,6 +481,12 @@ export interface TVariableManagement<
      * This method is used internally by derivation premise initialization
      * but is also available to callers that need to pin a claim as a
      * propositional variable without creating a full premise.
+     *
+     * Creating a variable is an edit: the argument's checksums are
+     * recomputed on the next read, the reactive snapshot lists the
+     * variable, and subscribers are notified once. Finding an existing one
+     * changes nothing. No changeset is returned, so a caller that persists
+     * changesets records a created variable itself.
      *
      * @param claimId - The ID of the claim to bind a variable to.
      * @returns The existing or newly created `TClaimBoundVariable`.
@@ -920,6 +972,9 @@ export interface TArgumentLifecycle<
     subscribe(listener: () => void): () => void
     /**
      * Returns the current reactive snapshot for external store consumption.
+     * Unchanged parts keep their object identity between calls. The
+     * `argument` entry is what `getArgument` returns, checksums included,
+     * so it is a new object after any edit that changes those checksums.
      *
      * @returns The reactive snapshot.
      */
@@ -1027,6 +1082,8 @@ export interface TArgumentIdentity<
     /**
      * Replaces the argument's extra metadata record. A response's
      * `respondsTo` is kept: it is owned by the engine, not an extra.
+     * Subscribers are notified, and the reactive snapshot shows the new
+     * extras.
      *
      * @param extras - The new extras record.
      * @returns The new extras record and a changeset with the modified argument.

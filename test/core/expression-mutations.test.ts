@@ -1429,6 +1429,34 @@ describe("patchExpressionAppFields", () => {
         expect(patched.checksum).not.toBe(beforeChecksum)
     })
 
+    it("refreshes the argument in the reactive snapshot", () => {
+        const engine = makeAppEngine()
+        engine.addVariable({
+            id: "v1",
+            symbol: "P",
+            argumentId: "arg-app",
+            argumentVersion: 1,
+            claimId: "claim-default",
+            claimVersion: 0,
+        })
+        const { result: pm } = engine.createPremise()
+        pm.addExpression({
+            id: "e1",
+            type: "variable",
+            variableId: "v1",
+            argumentId: "arg-app",
+            argumentVersion: 1,
+            premiseId: pm.getId(),
+            parentId: null,
+            position: 1,
+        } as TExpressionInput<TAppExpression>)
+        engine.getSnapshot()
+
+        engine.patchExpressionAppFields("e1", { creatorId: "user-42" })
+
+        expect(engine.getSnapshot().argument).toEqual(engine.getArgument())
+    })
+
     it("throws on unknown expression id", () => {
         const engine = makeAppEngine()
         expect(() =>

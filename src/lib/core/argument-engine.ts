@@ -563,7 +563,9 @@ export class ArgumentEngine<
         }
 
         const argument =
-            dirty.argument || !prev ? this.getArgument() : prev.argument
+            dirty.argument || !prev
+                ? this.currentArgumentEntry(prev?.argument)
+                : prev.argument
 
         const variables =
             dirty.variables || !prev
@@ -620,6 +622,19 @@ export class ArgumentEngine<
         return snapshot
     }
 
+    /**
+     * The argument as `getArgument` reads it now, or `previous` when every
+     * field is unchanged. Most edits mark the argument entry dirty because
+     * they may move its checksums; when nothing in it moved, keeping the
+     * previous object tells a consumer memoising on it that nothing changed.
+     */
+    private currentArgumentEntry(previous: TArg | undefined): TArg {
+        const next = this.getArgument()
+        return previous !== undefined && sameArgumentEntry(previous, next)
+            ? previous
+            : next
+    }
+
     private buildVariablesRecord(): Record<string, TVar> {
         const result: Record<string, TVar> = {}
         for (const v of this.variables.toArray()) {
@@ -659,9 +674,6 @@ export class ArgumentEngine<
     private markReactiveDirty(
         changes: TCoreChangeset<TExpr, TVar, TPremise, TArg>
     ): void {
-        if (changes.argument) {
-            this.reactiveDirty.argument = true
-        }
         if (changes.variables) {
             this.reactiveDirty.variables = true
         }
@@ -842,6 +854,7 @@ export class ArgumentEngine<
         const collector = new ChangeCollector<TExpr, TVar, TPremise, TArg>()
         this.flushChecksums()
         collector.setArgument(this.getArgument())
+        this.notifySubscribers()
 
         return { result: this.getExtras(), changes: collector.toChangeset() }
     }
@@ -1080,16 +1093,11 @@ export class ArgumentEngine<
                 options.derivedClaimId &&
                 !this.restoringFromSnapshot
             ) {
-                // Track existing variables before ensureClaimBoundVariable so we
-                // can detect whether a new variable was materialized.
-                const variablesBefore = new Set(
-                    this.variables.toArray().map((v) => v.id)
-                )
-                const consequentVariable = this.ensureClaimBoundVariable(
-                    options.derivedClaimId
-                )
-                // If ensureClaimBoundVariable created a new variable, record it.
-                if (!variablesBefore.has(consequentVariable.id)) {
+                // A variable created here is recorded in this premise's own
+                // changeset, not as a separate edit.
+                const { variable: consequentVariable, created } =
+                    this.findOrCreateClaimBoundVariable(options.derivedClaimId)
+                if (created) {
                     collector.addedVariable(
                         consequentVariable as unknown as TVar
                     )
@@ -1185,6 +1193,140 @@ export class ArgumentEngine<
                 changes,
             }
         })
+    }
+
+    /**
+     * Points a derivation premise at another claim, keeping everything else
+     * about it. See `TPremiseCrud.retargetDerivationPremise` for the full
+     * contract.
+     */
+    public retargetDerivationPremise(
+        premiseId: string,
+        claimId: string
+    ): TCoreMutationResult<TPremise, TExpr, TVar, TPremise, TArg> {
+        return this.withValidation(() => {
+            const pm = this.premises.get(premiseId)
+            if (!pm) {
+                throw new Error(`Premise "${premiseId}" does not exist.`)
+            }
+            if (pm.getPremiseType() !== "derivation") {
+                throw new Error(
+                    `Premise "${premiseId}" is not a derivation premise.`
+                )
+            }
+            const claim = this.claimLibrary.getCurrent(claimId)
+            if (!claim) {
+                throw new InvariantViolationError([
+                    {
+                        code: CREATE_DERIVATION_CLAIM_NOT_FOUND,
+                        message: `${CREATE_DERIVATION_CLAIM_NOT_FOUND}: claim ${claimId} not found in claim library`,
+                        entityType: "claim",
+                        entityId: claimId,
+                    },
+                ])
+            }
+            const previousClaimId = (
+                pm.toPremiseData() as unknown as TCoreDerivationPremise
+            ).derivedClaimId
+            if (previousClaimId === claimId) {
+                return { result: pm.toPremiseData(), changes: {} }
+            }
+
+            const collector = new ChangeCollector<TExpr, TVar, TPremise, TArg>()
+            const consequentVariableId = this.unsharedConsequentVariableId(
+                pm,
+                previousClaimId
+            )
+            if (consequentVariableId !== undefined) {
+                const updated = this.variables.updateVariable(
+                    consequentVariableId,
+                    {
+                        claimId,
+                        claimVersion: claim.version,
+                    } as unknown as Partial<TVar>
+                )
+                if (updated) {
+                    const withChecksum = this.attachVariableChecksum({
+                        ...updated,
+                    })
+                    this.variables.removeVariable(consequentVariableId)
+                    this.variables.addVariable(withChecksum)
+                    collector.modifiedVariable(withChecksum)
+                    this.markAllPremisesDirty()
+                }
+            }
+
+            pm.setDerivedClaimId(claimId)
+            pm.flushChecksums()
+            const premiseData = pm.toPremiseData()
+            collector.modifiedPremise(premiseData)
+            return {
+                result: premiseData,
+                changes: this.finalizeChanges(collector),
+            }
+        })
+    }
+
+    /**
+     * The id of the variable in a derivation premise's consequent slot, when
+     * rebinding it to another claim cannot change anything but this premise:
+     * it is claim-bound to `derivedClaimId`, and no expression other than
+     * the consequent itself names it. Otherwise undefined.
+     *
+     * The consequent is the root when the root is a variable, or the
+     * second of exactly two children under an `implies` or `iff` root —
+     * the slot `validateDerivationStructure` and rule D-1 read.
+     */
+    private unsharedConsequentVariableId(
+        pm: PremiseEngine<TArg, TPremise, TExpr, TVar>,
+        derivedClaimId: string
+    ): string | undefined {
+        const root = pm.getRootExpression()
+        if (root === undefined) return undefined
+        let consequent: TExpr | undefined
+        if (root.type === "variable") {
+            consequent = root
+        } else if (root.type === "operator") {
+            const operator = (
+                root as unknown as TCorePropositionalExpression<"operator">
+            ).operator
+            const children = pm.getChildExpressions(root.id)
+            if (
+                (operator === "implies" || operator === "iff") &&
+                children.length === 2 &&
+                children[1].type === "variable"
+            ) {
+                consequent = children[1]
+            }
+        }
+        if (consequent === undefined) return undefined
+        const variableId = (
+            consequent as unknown as TCorePropositionalExpression<"variable">
+        ).variableId
+        const variable = this.variables.getVariable(variableId) as
+            | TCorePropositionalVariable
+            | undefined
+        if (
+            variable === undefined ||
+            !isClaimBound(variable) ||
+            variable.claimId !== derivedClaimId
+        ) {
+            return undefined
+        }
+        for (const premise of this.listPremises()) {
+            for (const expression of premise.getExpressions()) {
+                if (
+                    expression.id !== consequent.id &&
+                    expression.type === "variable" &&
+                    (
+                        expression as unknown as TCorePropositionalExpression<"variable">
+                    ).variableId === variableId
+                ) {
+                    return undefined
+                }
+            }
+        }
+        return variableId
     }
 
     public getPremise(
@@ -1304,6 +1446,28 @@ export class ArgumentEngine<
      * @since 0.11.0
      */
     public ensureClaimBoundVariable(claimId: string): TClaimBoundVariable {
+        const { variable, created } =
+            this.findOrCreateClaimBoundVariable(claimId)
+        if (created) {
+            // A created variable is an edit like any other: the argument's
+            // cached checksums, its reactive snapshot and its subscribers
+            // all have to hear of it.
+            this.markDirty()
+            this.reactiveDirty.variables = true
+            this.notifySubscribers()
+        }
+        return variable
+    }
+
+    /**
+     * Returns the first claim-bound variable for `claimId`, or creates one
+     * with the claim's current version and an unused symbol. Records
+     * nothing: the caller decides how the creation is reported.
+     */
+    private findOrCreateClaimBoundVariable(claimId: string): {
+        variable: TClaimBoundVariable
+        created: boolean
+    } {
         // Return existing claim-bound variable if one is already bound to this claim.
         const existing = this.variables
             .toArray()
@@ -1313,7 +1477,10 @@ export class ArgumentEngine<
                     (v as unknown as TClaimBoundVariable).claimId === claimId
             )
         if (existing) {
-            return existing as unknown as TClaimBoundVariable
+            return {
+                variable: existing as unknown as TClaimBoundVariable,
+                created: false,
+            }
         }
 
         // Verify the claim exists in the library.
@@ -1343,7 +1510,10 @@ export class ArgumentEngine<
             rawVariable as unknown as TOptionalChecksum<TVar>
         )
         this.markAllPremisesDirty()
-        return withChecksum as unknown as TClaimBoundVariable
+        return {
+            variable: withChecksum as unknown as TClaimBoundVariable,
+            created: true,
+        }
     }
 
     public bindVariableToPremise(
@@ -2656,6 +2826,9 @@ export class ArgumentEngine<
     private markDirty(): void {
         this.revision++
         this.checksumDirty = true
+        // The reactive snapshot's argument entry carries the checksums
+        // cleared below, so it is rebuilt whenever they are.
+        this.reactiveDirty.argument = true
         this.cachedMetaChecksum = undefined
         this.cachedDescendantChecksum = undefined
         this.cachedCombinedChecksum = undefined
@@ -3335,6 +3508,35 @@ export class ArgumentEngine<
     ): boolean {
         return true
     }
+}
+
+/**
+ * Whether two reads of the argument entry hold the same fields with the same
+ * values. Values are compared by identity, except `respondsTo`, which
+ * `withOwnRespondsTo` copies on every read and so is compared by the argument
+ * and version it names.
+ */
+function sameArgumentEntry(a: object, b: object): boolean {
+    const left = a as Record<string, unknown>
+    const right = b as Record<string, unknown>
+    const keys = Object.keys(left)
+    if (keys.length !== Object.keys(right).length) return false
+    for (const key of keys) {
+        if (!Object.prototype.hasOwnProperty.call(right, key)) return false
+        if (key === "respondsTo") {
+            const l = left[key] as TCoreArgumentReference | undefined
+            const r = right[key] as TCoreArgumentReference | undefined
+            if (
+                l?.argumentId !== r?.argumentId ||
+                l?.argumentVersion !== r?.argumentVersion
+            ) {
+                return false
+            }
+            continue
+        }
+        if (!Object.is(left[key], right[key])) return false
+    }
+    return true
 }
 
 // A copy of an argument entity holding its own copy of `respondsTo`, when it
