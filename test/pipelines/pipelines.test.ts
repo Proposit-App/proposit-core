@@ -3330,6 +3330,45 @@ describe("completeStage — completion side", () => {
         expect(events.some((e) => e.kind === "stage:start")).toBe(false)
     })
 
+    it("a completion whose output fails the schema still reports its token usage", async () => {
+        const firstEvents: TPipelineEvent[] = []
+        const first = await completeStage(
+            makeLlmPipeline(),
+            "x",
+            retrieved({
+                status: "completed",
+                output: JSON.stringify({ value: "nope" }),
+                tokenUsage: { input: 7, output: 3 },
+            }),
+            { llm: emptyMockLlm(), onEvent: (e) => firstEvents.push(e) }
+        )
+        expect(first.outcome).toBe("failed")
+        expect(first.tokenUsage).toEqual({ input: 7, output: 3 })
+        const firstEnd = firstEvents.find((e) => e.kind === "stage:end")
+        expect(firstEnd).toMatchObject({
+            status: "failed",
+            tokenUsage: { input: 7, output: 3 },
+        })
+
+        // Each call is one attempt and reports only its own usage.
+        const secondEvents: TPipelineEvent[] = []
+        const second = await completeStage(
+            makeLlmPipeline(),
+            "x",
+            retrieved({
+                status: "completed",
+                output: JSON.stringify({ value: "still nope" }),
+                tokenUsage: { input: 9, output: 4 },
+            }),
+            { llm: emptyMockLlm(), onEvent: (e) => secondEvents.push(e) },
+            2
+        )
+        expect(second.tokenUsage).toEqual({ input: 9, output: 4 })
+        expect(secondEvents.find((e) => e.kind === "stage:end")).toMatchObject({
+            tokenUsage: { input: 9, output: 4 },
+        })
+    })
+
     it("malformed JSON → failed + retryReason schema_validation", async () => {
         const result = await completeStage(
             makeLlmPipeline(),
