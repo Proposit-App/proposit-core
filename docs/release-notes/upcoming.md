@@ -36,10 +36,11 @@
   `NonRetryableLlmError` and so `ResponseNotFoundError`, and
   `ToolLoopExhaustedError`), and `SchemaValidationLlmError` from the
   chat-completions extension. The property is absent when nothing was billed
-  before the error. One case still reports nothing: when the caller cancels
-  a function-tool call in a later round, the cancellation error is passed on
-  unchanged, so the earlier rounds' usage is not counted. A provider of your
-  own can attach `tokenUsage` the same way.
+  before the error. An error that comes from your own code in a later round
+  (a cancellation, an error your function tool's handler throws, or one your
+  `onTextDelta` callback throws) is passed on unchanged, so the earlier
+  rounds' usage is not counted for it. A provider of your own can attach
+  `tokenUsage` the same way.
 
 ## Fixed
 

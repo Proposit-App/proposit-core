@@ -21,9 +21,12 @@
   set only when given, so it is absent otherwise. Passed at every throw after
   a response arrived (`src/extensions/openai/provider.ts`, the cumulative
   `lastUsage`; `src/extensions/chat-completions/provider.ts`). In the OpenAI
-  function-tool loop, an error thrown by `fetchResponseEnvelope` in round 2
-  or later gets the earlier rounds' usage added (`addEarlierRoundsUsage`,
-  module-private); an abort error is passed on unchanged and carries none.
+  function-tool loop, an error `fetchResponseEnvelope` builds in round 2 or
+  later is replaced by a copy of the same class carrying the earlier rounds'
+  usage (`withEarlierRoundsUsage`, module-private; exact classes only, never
+  written to). The round's `onTextDelta` is wrapped so that an error the
+  caller's callback throws is recognised and passed on unchanged, as is an
+  abort and a function-tool handler's error.
   `safeParseJson` (`src/extensions/openai/openai-parsing.ts`) takes an
   optional usage for the error it throws.
 - `TLlmProvider` documents the `tokenUsage`-on-error contract.
@@ -41,7 +44,10 @@
   the abort check. A returned response's usage goes through the same check
   (`wellFormedUsage`), so a provider that returns none or a malformed one
   leaves the total as it was rather than making it `NaN`.
-- The token side channel sums instead of replacing: `stashTokenUsage` is
+- The token side channel sums instead of replacing, and copies only
+  `input`, `output` and a defined `reasoning` from the first usage it is
+  given, so no key holding `undefined` and no provider-specific field reaches
+  `stage:end`: `stashTokenUsage` is
   renamed `addStashedTokenUsage` (`src/lib/pipelines/stage-primitives.ts`,
   package-internal) and adds `input`, `output` and, when either side has it,
   `reasoning`.
