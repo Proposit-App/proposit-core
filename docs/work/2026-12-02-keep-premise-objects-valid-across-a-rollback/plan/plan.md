@@ -126,8 +126,10 @@ variable store and a premise engine in place from a snapshot".
   `new Error(\`Premise "${this.premise.id}" is no longer part of its argument (its detached property is true): it was removed and can no longer be changed.\`)`
   when detached; called first in `withValidation` (`PE:270`, before the
   `insideValidation` shortcut) and in `loadExpressions` (`PE:1586`).
-- `pnpm run api-surface:update`; the diff must be exactly one added line,
-  `Accessor lib.PremiseEngine.detached (get)` (criterion 18).
+- `pnpm run api-surface:update`; the diff must be exactly two added lines,
+  `Accessor lib.PremiseEngine.detached (get)` and
+  `Property lib.TPremiseIdentity.detached` (criterion 18). (Corrected during
+  implement: the interface property is listed too.)
 - Tests in the `PremiseEngine` block of `test/core/snapshots.test.ts`:
   - "a detached premise refuses every edit": a premise from
     `PremiseEngine.fromSnapshot` over a shared store and index, then
@@ -225,7 +227,12 @@ Run and record. Expected: 1, 2, 3, 5, 7, 8 fail; 4, 6, 9 may pass already
   2. `detach()` every object in `this.premises.values()` and
      `options?.livePremises?.values()` that is not a value of `reused`.
   3. Restore `argument`, `checksumConfig`, `positionConfig` (`AE:2745-2749`).
-  4. `this.variables.resetFromSnapshot(snapshot.variables)`.
+  4. `this.variables.resetFromSnapshot(...)` with the snapshot's variables
+     and the configuration the constructor gives a new store
+     (`checksumConfig`, `positionConfig`, `generateId`), not the snapshot's
+     own `config`. (Corrected during implement: the snapshot's own config
+     lacks `generateId` after JSON, so the restored `snapshot()` differed
+     from the one `fromSnapshot` builds.)
   5. `this.expressionIndex.clear()`.
   6. `this.premises = new Map()`; per `premiseSnap` in order,
      `reused.get(id)?.resetFromSnapshot(premiseSnap, this.argument,
@@ -315,7 +322,7 @@ engine when its premise is removed".
 ## Step 8: full check
 
 `pnpm run check` passes; `git diff 5099eca6 -- docs/api-surface.txt` shows
-only the `PremiseEngine.detached` accessor line. Formatting fixes from
+only the two `detached` lines (the accessor and the interface property). Formatting fixes from
 `pnpm run prettify` go in the commit they belong to.
 
 ## Documentation Sync
