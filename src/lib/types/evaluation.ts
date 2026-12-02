@@ -299,6 +299,23 @@ export interface TCoreArgumentEvaluationResult {
      */
     contestedVariableIds?: string[]
     /**
+     * Claim IDs whose bound variables, joined, come out {@link CONTESTED},
+     * sorted. Always present when `ok`, and **not** gated on
+     * `includeDiagnostics`.
+     *
+     * A claim may bind several variables, and evaluation values each on its
+     * own, so two variables of one claim can settle `true` and `false` while
+     * neither is contested: `contestedVariableIds` stays empty and every
+     * aggregate can read clean. This list reports that claim. It also lists
+     * the claim of every variable in `contestedVariableIds`.
+     *
+     * Only claim-bound variables named by a premise the evaluation reads are
+     * counted. Variables bound to one claim at different claim versions count
+     * as one claim. A report, never a verdict: no other field moves because a
+     * claim is listed here.
+     */
+    contestedClaimIds?: string[]
+    /**
      * Where the conclusion's truth came from. `assertedByReader` records that
      * the reader supplied a value for at least one claim the conclusion
      * premise references; `reachedWithoutAssertion` withholds all of them,

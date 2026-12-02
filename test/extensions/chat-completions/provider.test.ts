@@ -8,6 +8,11 @@ import { describe, it, expect, vi } from "vitest"
 import Type from "typebox"
 import { createChatCompletionsProvider } from "../../../src/extensions/chat-completions/provider.js"
 import {
+    executePipeline,
+    llmStage,
+    type TPipelineEvent,
+} from "../../../src/lib/index.js"
+import {
     NonRetryableLlmError,
     QuotaExhaustedLlmError,
     RateLimitLlmError,
@@ -341,6 +346,53 @@ describe("createChatCompletionsProvider — response handling", () => {
             })
         ).rejects.toBeInstanceOf(SchemaValidationLlmError)
     })
+
+    function rejectedResponse(content: string): Response {
+        return new Response(
+            JSON.stringify({
+                choices: [{ message: { content } }],
+                usage: { prompt_tokens: 11, completion_tokens: 5 },
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } }
+        )
+    }
+
+    async function rejectionOf(content: string): Promise<unknown> {
+        const provider = createChatCompletionsProvider({
+            fetch: asFetch(
+                vi.fn().mockResolvedValue(rejectedResponse(content))
+            ),
+        })
+        return provider
+            .respond({
+                model: "local-coder",
+                systemPrompt: "s",
+                userMessage: "u",
+                outputSchema: simpleSchema,
+            })
+            .then(
+                () => undefined,
+                (err: unknown) => err
+            )
+    }
+
+    it("attaches the response's usage when the content is not JSON", async () => {
+        const err = await rejectionOf("not json {{{")
+        expect(err).toBeInstanceOf(SchemaValidationLlmError)
+        expect(err).toMatchObject({
+            retryReason: "transient",
+            tokenUsage: { input: 11, output: 5 },
+        })
+    })
+
+    it("attaches the response's usage when there is no assistant content", async () => {
+        const err = await rejectionOf("")
+        expect(err).toBeInstanceOf(SchemaValidationLlmError)
+        expect(err).toMatchObject({
+            retryReason: "transient",
+            tokenUsage: { input: 11, output: 5 },
+        })
+    })
 })
 
 describe("createChatCompletionsProvider — error classification", () => {
@@ -494,5 +546,64 @@ describe("createChatCompletionsProvider — tools + abort", () => {
             })
         ).rejects.toMatchObject({ name: "AbortError" })
         expect(fetchMock).not.toHaveBeenCalled()
+    })
+})
+
+describe("createChatCompletionsProvider — token usage in a stage", () => {
+    it("a stage counts a malformed response's usage before its retry", async () => {
+        const reply = (content: string, prompt: number, completion: number) =>
+            new Response(
+                JSON.stringify({
+                    choices: [{ message: { content } }],
+                    usage: {
+                        prompt_tokens: prompt,
+                        completion_tokens: completion,
+                    },
+                }),
+                {
+                    status: 200,
+                    headers: { "Content-Type": "application/json" },
+                }
+            )
+        const fetchMock: TFetchMock = vi
+            .fn()
+            .mockResolvedValueOnce(reply("not json {", 11, 5))
+            .mockResolvedValueOnce(
+                reply(JSON.stringify({ answer: "ok" }), 20, 2)
+            )
+        const stage = llmStage<{ answer: string }>({
+            id: "x",
+            dependsOn: [],
+            outputSchema: simpleSchema,
+            model: "local-coder",
+            buildPrompt: () => ({ system: "s", user: "u" }),
+            retry: { backoffMs: 0 },
+        })
+        const events: TPipelineEvent[] = []
+        const result = await executePipeline(
+            {
+                id: "p",
+                version: "0.0.0",
+                inputSchema: Type.Object({}),
+                outputSchema: Type.Any(),
+                stages: [stage],
+                finalize: { dependsOn: ["x"], run: () => null },
+            },
+            {},
+            {
+                llm: createChatCompletionsProvider({
+                    fetch: asFetch(fetchMock),
+                }),
+                onEvent: (event) => events.push(event),
+            }
+        )
+
+        expect(fetchMock).toHaveBeenCalledTimes(2)
+        const end = events.find((event) => event.kind === "stage:end")
+        expect(end).toMatchObject({
+            status: "completed",
+            tokenUsage: { input: 31, output: 7 },
+        })
+        expect(result.tokenUsage).toEqual({ input: 31, output: 7 })
     })
 })

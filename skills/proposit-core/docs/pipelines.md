@@ -21,7 +21,9 @@ Providers shipped:
 - `@proposit/proposit-core/extensions/openai` — `createOpenAiResponsesProvider({ apiKey, baseUrl?, fetch?, stream?, backgroundMode?, … })` uses the OpenAI Responses API. The same subpath has `retrieveResponse`, `reconnectStream`, `cancelResponse` and `submitBackgroundResponse` for long-running requests.
 - `@proposit/proposit-core/extensions/chat-completions` — `createChatCompletionsProvider({ baseUrl?, model?, apiKey?, requestTimeoutMs?, fetch? })` works with any OpenAI-compatible `/chat/completions` endpoint, such as a local model server.
 
-Errors carry a `retryReason` tag (`"transient"`, `"rate_limit"` or `"quota_exhausted"`). The framework uses the tag to decide whether to retry.
+Errors carry a `retryReason` tag (`"transient"`, `"rate_limit"` or `"quota_exhausted"`). The framework uses the tag to decide whether to retry. An error thrown after the model produced a response the provider was billed for (malformed or empty output, a cut-off response, or a later tool round failing after earlier ones were billed) also carries that usage as `tokenUsage`, and the framework counts it. An error that comes from the caller's own code (a cancellation, a function-tool handler's error, an `onTextDelta` callback's error) is passed on unchanged and carries none.
+
+Token usage is reported per stage (on the `stage:end` event and in `executeStage`'s result) and in total (`executePipeline`'s `tokenUsage`). It counts every attempt the provider reported usage for, including attempts whose output failed the schema or `checkOutput`, and stages that failed: those tokens were spent all the same.
 
 ## Writing a pipeline
 

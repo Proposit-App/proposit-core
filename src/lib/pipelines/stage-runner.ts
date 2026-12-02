@@ -192,6 +192,25 @@ export async function runOneStage(
     }
     state.emit({ kind: "stage:start", stageId: stage.id, at: stageStartAt })
     debugStageStart({ stageId: stage.id, deps: stageDeps })
+
+    // Every outcome reached once the stage has started carries whatever
+    // usage its attempts reported: a stage that failed or was cancelled
+    // after a billed response spent those tokens all the same.
+    const settle = (
+        outcome: TStageStatus,
+        output: unknown,
+        outputPresent: boolean
+    ): void => {
+        const tokenUsage = readStashedTokenUsage(ctx, stage.id)
+        state.records.set(
+            stage.id,
+            tokenUsage !== undefined
+                ? { outcome, output, tokenUsage }
+                : { outcome, output }
+        )
+        finishStage({ status: outcome, tokenUsage, outputPresent })
+    }
+
     try {
         const output = await stage.run(ctx)
         if (!Value.Check(stage.outputSchema, output)) {
@@ -205,34 +224,16 @@ export async function runOneStage(
                 message,
                 severity: "error",
             })
-            state.records.set(stage.id, {
-                outcome: "failed",
-                output: undefined,
-            })
-            finishStage({ status: "failed", outputPresent: false })
+            settle("failed", undefined, false)
             return
         }
-        const tokenUsage = readStashedTokenUsage(ctx, stage.id)
-        state.records.set(stage.id, {
-            outcome: "completed",
-            output,
-            tokenUsage,
-        })
-        finishStage({
-            status: "completed",
-            tokenUsage,
-            outputPresent: output !== null && output !== undefined,
-        })
+        settle("completed", output, output !== null && output !== undefined)
     } catch (err) {
         if (err instanceof PipelineConfigurationError) {
             // ctx.get violation — caller bug. Route through the
             // disposition seam, mark the stage failed for bookkeeping,
             // and emit stage:end so consumers see a clean per-stage close.
-            state.records.set(stage.id, {
-                outcome: "failed",
-                output: undefined,
-            })
-            finishStage({ status: "failed", outputPresent: false })
+            settle("failed", undefined, false)
             state.setConfigError(err)
             return
         }
@@ -242,14 +243,13 @@ export async function runOneStage(
             // recorded — and the outcome is `skipped` rather than
             // `failed` so consumers can distinguish abort from a
             // genuine provider error.
-            state.records.set(stage.id, {
-                outcome: "skipped",
-                output: undefined,
-            })
-            finishStage({ status: "skipped", outputPresent: false })
+            settle("skipped", undefined, false)
             return
         }
-        if (err instanceof LlmStageRetryExhaustedError) {
+        if (
+            err instanceof LlmStageRetryExhaustedError ||
+            err instanceof SubPipelineFailedError
+        ) {
             state.failures.push({
                 stage: stage.id,
                 code: err.code,
@@ -257,26 +257,7 @@ export async function runOneStage(
                 severity: "error",
                 context: err.failureContext,
             })
-            state.records.set(stage.id, {
-                outcome: "failed",
-                output: undefined,
-            })
-            finishStage({ status: "failed", outputPresent: false })
-            return
-        }
-        if (err instanceof SubPipelineFailedError) {
-            state.failures.push({
-                stage: stage.id,
-                code: err.code,
-                message: err.message,
-                severity: "error",
-                context: err.failureContext,
-            })
-            state.records.set(stage.id, {
-                outcome: "failed",
-                output: undefined,
-            })
-            finishStage({ status: "failed", outputPresent: false })
+            settle("failed", undefined, false)
             return
         }
         const message = err instanceof Error ? err.message : String(err)
@@ -286,8 +267,7 @@ export async function runOneStage(
             message,
             severity: "error",
         })
-        state.records.set(stage.id, { outcome: "failed", output: undefined })
-        finishStage({ status: "failed", outputPresent: false })
+        settle("failed", undefined, false)
     }
 }
 

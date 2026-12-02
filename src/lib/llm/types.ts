@@ -131,6 +131,17 @@ export type TLlmResponse<T> = {
     rawResponseId?: string
 }
 
+/**
+ * The single method every stage calls.
+ *
+ * A provider that throws after the model produced a response it was billed
+ * for should attach that usage to the error as a `tokenUsage` property
+ * holding a {@link TLlmTokenUsage}; when one call made several billed
+ * requests, the sum of all of them. `llmStage` adds it to the stage's token
+ * usage, as it reads the `retryReason` tag for retries. A value that is not a
+ * well-formed usage record is ignored, on a thrown error and on a returned
+ * response alike.
+ */
 export type TLlmProvider = {
     respond<T>(req: TLlmRequest<T>): Promise<TLlmResponse<T>>
 }

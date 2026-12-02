@@ -102,7 +102,12 @@ export type TExecuteStageResult = {
     output?: unknown
     /** Any ProcessingFailure(s) the stage produced. */
     failures: TProcessingFailure[]
-    /** Per-stage token usage, when the stage made an LLM call. */
+    /**
+     * Per-stage token usage: the sum over every attempt the provider
+     * reported usage for, whatever the outcome, rejected attempts included.
+     * Absent when no attempt did (a deterministic stage, or a stage whose
+     * every attempt failed before any response).
+     */
     tokenUsage?: TLlmTokenUsage
     /**
      * The retry CLASSIFICATION when a `completeStage` result is `failed`
@@ -250,9 +255,9 @@ export async function executeStage(
     }
     if (outcome === "completed") {
         result.output = record?.output
-        if (record?.tokenUsage !== undefined) {
-            result.tokenUsage = record.tokenUsage
-        }
+    }
+    if (record?.tokenUsage !== undefined) {
+        result.tokenUsage = record.tokenUsage
     }
     return result
 }

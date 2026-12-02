@@ -51,6 +51,9 @@ import { fetchResponseEnvelope } from "./openai-http.js"
 import {
     formatIncompleteMessage,
     NonRetryableLlmError,
+    QuotaExhaustedLlmError,
+    RateLimitLlmError,
+    SchemaValidationLlmError,
     ToolLoopExhaustedError,
     TransientLlmError,
 } from "./errors.js"
@@ -134,6 +137,52 @@ export type TCreateOpenAiResponsesProviderOptions = {
      * Defaults to 2000. Ignored unless `backgroundMode` is `true`.
      */
     backgroundPollIntervalMs?: number
+}
+
+/**
+ * A copy of an error a later round of a function-tool loop threw, carrying
+ * the usage of the call's earlier, billed rounds; or the error itself,
+ * unchanged, when it is not one to copy.
+ *
+ * The caller passes only errors this provider built for the failed request
+ * (an HTTP status, a failed connection or stream read, an early end of the
+ * stream), never one thrown by the caller's own code. Even so, the error is
+ * copied rather than written to, so no object that may be held elsewhere is
+ * ever changed. Only the exact classes below are copied; a subclass such as
+ * `ResponseNotFoundError` carries fields a copy would lose, and it occurs
+ * only in background mode, which runs a single round. An error that already
+ * carries usage is returned as it is.
+ */
+function withEarlierRoundsUsage(
+    err: unknown,
+    earlier: TLlmTokenUsage
+): unknown {
+    if (!(err instanceof Error)) return err
+    if ((err as { tokenUsage?: unknown }).tokenUsage !== undefined) return err
+    const status = (err as { status?: number }).status
+    const args = { message: err.message, status, tokenUsage: earlier }
+    let copy: Error
+    switch (err.constructor) {
+        case TransientLlmError:
+            copy = new TransientLlmError(args)
+            break
+        case RateLimitLlmError:
+            copy = new RateLimitLlmError(args)
+            break
+        case QuotaExhaustedLlmError:
+            copy = new QuotaExhaustedLlmError(args)
+            break
+        case SchemaValidationLlmError:
+            copy = new SchemaValidationLlmError(args)
+            break
+        case NonRetryableLlmError:
+            copy = new NonRetryableLlmError(args)
+            break
+        default:
+            return err
+    }
+    copy.stack = err.stack
+    return copy
 }
 
 export function createOpenAiResponsesProvider(
@@ -246,19 +295,45 @@ export function createOpenAiResponsesProvider(
                 userMessageHead: req.userMessage,
             })
 
-            const envelope = await fetchResponseEnvelope({
-                url: baseUrl,
-                apiKey: options.apiKey,
-                body,
-                fetchImpl,
-                signal: req.signal,
-                stream: useStream,
-                background: useBackground,
-                backgroundStream: useBackgroundStream,
-                pollIntervalMs: backgroundPollIntervalMs,
-                onResponseId: runsOneRound ? notifyResponseId : undefined,
-                onTextDelta: req.onTextDelta,
-            })
+            // An error the caller's own callback throws passes through the
+            // request below unchanged; remembering it keeps it apart from
+            // the errors the request itself builds.
+            let callbackError: { error: unknown } | undefined
+            const onTextDelta = req.onTextDelta
+                ? (text: string): void => {
+                      try {
+                          req.onTextDelta?.(text)
+                      } catch (error) {
+                          callbackError = { error }
+                          throw error
+                      }
+                  }
+                : undefined
+            let envelope: Awaited<ReturnType<typeof fetchResponseEnvelope>>
+            try {
+                envelope = await fetchResponseEnvelope({
+                    url: baseUrl,
+                    apiKey: options.apiKey,
+                    body,
+                    fetchImpl,
+                    signal: req.signal,
+                    stream: useStream,
+                    background: useBackground,
+                    backgroundStream: useBackgroundStream,
+                    pollIntervalMs: backgroundPollIntervalMs,
+                    onResponseId: runsOneRound ? notifyResponseId : undefined,
+                    onTextDelta,
+                })
+            } catch (err) {
+                // Earlier rounds of a function-tool loop were billed even
+                // though this one failed, so the error reports their usage.
+                // An error from the caller's own code, and an abort, are
+                // the caller's, and are passed on as they are.
+                if (round > 0 && callbackError?.error !== err) {
+                    throw withEarlierRoundsUsage(err, lastUsage)
+                }
+                throw err
+            }
 
             // The mid-flight callback (either streaming mode) already set
             // `lastResponseId`; fall back to the terminal envelope id for
@@ -282,7 +357,10 @@ export function createOpenAiResponsesProvider(
                 // A terminal `failed` envelope is a definitive failure of
                 // *this* response — surface immediately rather than burn a
                 // retry. The `error.message` is preserved for the caller.
-                throw new NonRetryableLlmError({ message })
+                throw new NonRetryableLlmError({
+                    message,
+                    tokenUsage: lastUsage,
+                })
             }
 
             // **Incomplete-envelope classification.** When
@@ -340,7 +418,10 @@ export function createOpenAiResponsesProvider(
                 })
                 const message = formatIncompleteMessage(reason)
                 if (reason === "content_filter") {
-                    throw new NonRetryableLlmError({ message })
+                    throw new NonRetryableLlmError({
+                        message,
+                        tokenUsage: lastUsage,
+                    })
                 }
                 if (
                     reason !== "max_output_tokens" &&
@@ -358,7 +439,7 @@ export function createOpenAiResponsesProvider(
                         `[proposit/openai] Unrecognized incomplete_details.reason "${reason}" — classifying as transient (retryable). If this reason is in fact deterministic, classify it explicitly in provider.ts.`
                     )
                 }
-                throw new TransientLlmError({ message })
+                throw new TransientLlmError({ message, tokenUsage: lastUsage })
             }
 
             const functionCalls = pickFunctionCalls(envelope.output)
@@ -388,9 +469,10 @@ export function createOpenAiResponsesProvider(
                     if (!handler) {
                         throw new NonRetryableLlmError({
                             message: `OpenAI requested unknown function tool "${call.name}".`,
+                            tokenUsage: lastUsage,
                         })
                     }
-                    const parsedArgs = safeParseJson(call.arguments)
+                    const parsedArgs = safeParseJson(call.arguments, lastUsage)
                     const handlerResult = await handler.handler(parsedArgs)
                     // Echo the original function_call (verbatim
                     // wire-shape) before its matching output. The
@@ -427,11 +509,12 @@ export function createOpenAiResponsesProvider(
                 throw new TransientLlmError({
                     message:
                         "OpenAI Responses API returned no assistant text content.",
+                    tokenUsage: lastUsage,
                 })
             }
             let parsed: unknown
             try {
-                parsed = safeParseJson(text)
+                parsed = safeParseJson(text, lastUsage)
             } catch (err) {
                 debugLlmFailure({
                     stageId: debugStageId,
@@ -462,6 +545,7 @@ export function createOpenAiResponsesProvider(
         throw new ToolLoopExhaustedError({
             message: `Function-tool agent loop exceeded ${maxToolRounds.toString()} rounds without a final response.`,
             rounds: maxToolRounds,
+            tokenUsage: lastUsage,
         })
     }
 

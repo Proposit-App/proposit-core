@@ -44,6 +44,7 @@ import type {
     TStageOutcomeRecord,
     TExecuteStageDeps,
     TRetrievedResponse,
+    TLlmResponse,
 } from "../../src/lib/index.js"
 import { QuotaExhaustedLlmError } from "../../src/extensions/openai/index.js"
 // Package-internal seam fns — imported directly from stage-helpers (NOT
@@ -944,6 +945,261 @@ describe("executePipeline — token usage aggregation", () => {
         })
         const result = await executePipeline(pipeline, {}, { llm })
         expect(result.tokenUsage).toEqual({ input: 100, output: 50 })
+    })
+})
+
+describe("llmStage token usage across attempts", () => {
+    const U1 = { input: 10, output: 1 }
+    const U2 = { input: 20, output: 2 }
+    const BOTH = { input: 30, output: 3 }
+    const valueSchema = Type.Object({ value: Type.Number() })
+
+    function usageStage(
+        extra: Partial<Parameters<typeof llmStage<{ value: number }>>[0]> = {}
+    ) {
+        return llmStage<{ value: number }>({
+            id: "x",
+            dependsOn: [],
+            outputSchema: valueSchema,
+            model: "mock",
+            buildPrompt: () => ({
+                system: "<!--stage-id: x--> sys",
+                user: "u",
+            }),
+            retry: { backoffMs: 0 },
+            ...extra,
+        })
+    }
+
+    function usagePipeline(stage: TStage<{ value: number }>) {
+        return buildPipeline<number>({
+            stages: [stage],
+            finalize: { dependsOn: [optional("x")], run: () => 1 },
+        })
+    }
+
+    async function runWith(
+        stage: TStage<{ value: number }>,
+        responses: TMockResponse[],
+        signal?: AbortSignal,
+        onEvent?: (event: TPipelineEvent) => void
+    ) {
+        const events: TPipelineEvent[] = []
+        const result = await executePipeline(
+            usagePipeline(stage),
+            {},
+            {
+                llm: createMockLlmProvider({ responses: { x: responses } }),
+                signal,
+                onEvent: (event) => {
+                    events.push(event)
+                    onEvent?.(event)
+                },
+            }
+        )
+        const end = events.find(
+            (event) => event.kind === "stage:end" && event.stageId === "x"
+        )
+        return { result, end }
+    }
+
+    it("adds a rejected attempt's usage to the successful one", async () => {
+        const { result, end } = await runWith(usageStage(), [
+            { kind: "schema-invalid", output: { wrong: 1 }, tokenUsage: U1 },
+            { kind: "ok", output: { value: 1 }, tokenUsage: U2 },
+        ])
+        expect(end).toMatchObject({ status: "completed", tokenUsage: BOTH })
+        expect(result.tokenUsage).toEqual(BOTH)
+    })
+
+    it("records every attempt when all fail validation", async () => {
+        const responses = (): TMockResponse[] => [
+            { kind: "schema-invalid", output: { wrong: 1 }, tokenUsage: U1 },
+            { kind: "schema-invalid", output: { wrong: 2 }, tokenUsage: U2 },
+        ]
+        const { result, end } = await runWith(usageStage(), responses())
+        expect(end).toMatchObject({ status: "failed", tokenUsage: BOTH })
+        expect(result.tokenUsage).toEqual(BOTH)
+
+        const single = await executeStage(
+            usagePipeline(usageStage()),
+            "x",
+            {},
+            {},
+            { llm: createMockLlmProvider({ responses: { x: responses() } }) }
+        )
+        expect(single.outcome).toBe("failed")
+        expect(single.tokenUsage).toEqual(BOTH)
+    })
+
+    it("counts an attempt its output check rejected", async () => {
+        let checks = 0
+        const stage = usageStage({
+            checkOutput: () =>
+                checks++ === 0
+                    ? { code: "TOO_VAGUE", message: "Too vague" }
+                    : undefined,
+        })
+        const { result } = await runWith(stage, [
+            { kind: "ok", output: { value: 1 }, tokenUsage: U1 },
+            { kind: "ok", output: { value: 2 }, tokenUsage: U2 },
+        ])
+        expect(result.tokenUsage).toEqual(BOTH)
+    })
+
+    it("counts usage a provider error carries", async () => {
+        const error = Object.assign(new Error("bad json"), {
+            retryReason: "transient",
+            tokenUsage: { input: 10, output: 1, reasoning: 4 },
+        })
+        const { result } = await runWith(usageStage(), [
+            { kind: "error", error },
+            { kind: "ok", output: { value: 1 }, tokenUsage: U2 },
+        ])
+        expect(result.tokenUsage).toEqual({
+            input: 30,
+            output: 3,
+            reasoning: 4,
+        })
+    })
+
+    it("ignores a malformed usage on a provider error", async () => {
+        const error = Object.assign(new Error("bad json"), {
+            retryReason: "transient",
+            tokenUsage: { input: "x" },
+        })
+        const { result } = await runWith(usageStage(), [
+            { kind: "error", error },
+            { kind: "ok", output: { value: 1 }, tokenUsage: U2 },
+        ])
+        expect(result.tokenUsage).toEqual(U2)
+    })
+
+    it("keeps a rejected attempt's usage when the caller cancels before the retry", async () => {
+        const controller = new AbortController()
+        const { end } = await runWith(
+            usageStage({ retry: { backoffMs: 50 } }),
+            [{ kind: "schema-invalid", output: { wrong: 1 }, tokenUsage: U1 }],
+            controller.signal,
+            (event) => {
+                if (event.kind === "stage:retry") controller.abort()
+            }
+        )
+        expect(end).toMatchObject({ status: "skipped", tokenUsage: U1 })
+    })
+
+    it("keeps the usage a provider error carries when the caller cancelled meanwhile", async () => {
+        const controller = new AbortController()
+        const events: TPipelineEvent[] = []
+        await executePipeline(
+            usagePipeline(usageStage()),
+            {},
+            {
+                llm: {
+                    respond: () => {
+                        controller.abort()
+                        return Promise.reject(
+                            Object.assign(new Error("cut off"), {
+                                retryReason: "transient",
+                                tokenUsage: U1,
+                            })
+                        )
+                    },
+                },
+                signal: controller.signal,
+                onEvent: (event) => events.push(event),
+            }
+        )
+        const end = events.find(
+            (event) => event.kind === "stage:end" && event.stageId === "x"
+        )
+        expect(end).toMatchObject({ status: "skipped", tokenUsage: U1 })
+    })
+
+    it("ignores a missing or malformed usage on a returned response", async () => {
+        // A provider written in plain JavaScript, or one that casts past the
+        // type, can return a response whose usage is absent or not a usage
+        // record. The stage must still succeed, counting only well-formed
+        // usage, rather than reporting NaN or failing.
+        const returned: unknown[] = [undefined, { input: "x" }, U2]
+        const events: TPipelineEvent[] = []
+        const result = await executePipeline(
+            usagePipeline(
+                usageStage({ retry: { backoffMs: 0, maxAttempts: 3 } })
+            ),
+            {},
+            {
+                llm: {
+                    respond: <T>() => {
+                        const tokenUsage = returned.shift()
+                        const output =
+                            returned.length === 0 ? { value: 1 } : { wrong: 1 }
+                        return Promise.resolve({
+                            output,
+                            tokenUsage,
+                        } as unknown as TLlmResponse<T>)
+                    },
+                },
+                onEvent: (event) => events.push(event),
+            }
+        )
+        const end = events.find(
+            (event) => event.kind === "stage:end" && event.stageId === "x"
+        )
+        expect(end).toMatchObject({ status: "completed", tokenUsage: U2 })
+        expect(result.tokenUsage).toEqual(U2)
+    })
+
+    it("reports only the usage fields, never a key holding undefined", async () => {
+        // A usage that passes the schema check can still carry
+        // `reasoning: undefined` or fields of the provider's own; neither may
+        // reach the stage's reported usage.
+        const events: TPipelineEvent[] = []
+        await executePipeline(
+            usagePipeline(usageStage()),
+            {},
+            {
+                llm: {
+                    respond: <T>() =>
+                        Promise.resolve({
+                            output: { value: 1 },
+                            tokenUsage: {
+                                input: 3,
+                                output: 4,
+                                reasoning: undefined,
+                                cached: 2,
+                            },
+                        } as unknown as TLlmResponse<T>),
+                },
+                onEvent: (event) => events.push(event),
+            }
+        )
+        const end = events.find(
+            (event) => event.kind === "stage:end" && event.stageId === "x"
+        ) as { tokenUsage?: object } | undefined
+        expect(Object.keys(end?.tokenUsage ?? {})).toEqual(["input", "output"])
+    })
+
+    it("reports no usage when no response carried a well-formed one", async () => {
+        const events: TPipelineEvent[] = []
+        await executePipeline(
+            usagePipeline(usageStage()),
+            {},
+            {
+                llm: {
+                    respond: <T>() =>
+                        Promise.resolve({
+                            output: { value: 1 },
+                        } as unknown as TLlmResponse<T>),
+                },
+                onEvent: (event) => events.push(event),
+            }
+        )
+        const end = events.find(
+            (event) => event.kind === "stage:end" && event.stageId === "x"
+        )
+        expect(end).toMatchObject({ status: "completed" })
+        expect(end).not.toHaveProperty("tokenUsage")
     })
 })
 
@@ -2620,7 +2876,9 @@ describe("executeStage — single-stage execution", () => {
         ])
         expect(result.outcome).toBe("completed")
         expect(result.output).toEqual({ value: 5 })
-        expect(result.tokenUsage).toEqual({ input: 11, output: 22 })
+        // The rejected first attempt's usage (the mock's default 1/1) counts
+        // alongside the accepted one's.
+        expect(result.tokenUsage).toEqual({ input: 12, output: 23 })
     })
 
     it("a failing llmStage surfaces a failed outcome + the failure, with no output/tokenUsage", async () => {
@@ -3328,6 +3586,45 @@ describe("completeStage — completion side", () => {
             .map((e) => e.kind)
         expect(kinds).toEqual(["stage:llm-call", "stage:end"])
         expect(events.some((e) => e.kind === "stage:start")).toBe(false)
+    })
+
+    it("a completion whose output fails the schema still reports its token usage", async () => {
+        const firstEvents: TPipelineEvent[] = []
+        const first = await completeStage(
+            makeLlmPipeline(),
+            "x",
+            retrieved({
+                status: "completed",
+                output: JSON.stringify({ value: "nope" }),
+                tokenUsage: { input: 7, output: 3 },
+            }),
+            { llm: emptyMockLlm(), onEvent: (e) => firstEvents.push(e) }
+        )
+        expect(first.outcome).toBe("failed")
+        expect(first.tokenUsage).toEqual({ input: 7, output: 3 })
+        const firstEnd = firstEvents.find((e) => e.kind === "stage:end")
+        expect(firstEnd).toMatchObject({
+            status: "failed",
+            tokenUsage: { input: 7, output: 3 },
+        })
+
+        // Each call is one attempt and reports only its own usage.
+        const secondEvents: TPipelineEvent[] = []
+        const second = await completeStage(
+            makeLlmPipeline(),
+            "x",
+            retrieved({
+                status: "completed",
+                output: JSON.stringify({ value: "still nope" }),
+                tokenUsage: { input: 9, output: 4 },
+            }),
+            { llm: emptyMockLlm(), onEvent: (e) => secondEvents.push(e) },
+            2
+        )
+        expect(second.tokenUsage).toEqual({ input: 9, output: 4 })
+        expect(secondEvents.find((e) => e.kind === "stage:end")).toMatchObject({
+            tokenUsage: { input: 9, output: 4 },
+        })
     })
 
     it("malformed JSON → failed + retryReason schema_validation", async () => {

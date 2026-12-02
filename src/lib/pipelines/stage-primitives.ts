@@ -87,15 +87,17 @@ export class StageAbortedError extends Error {
 // token usage to the matching `stage:end` event without changing the
 // stage `run` return shape. The side channel is a per-pipeline-run weak
 // map keyed by the StageContext object. `llmStage` writes into it with
-// `stashTokenUsage`; the stage runner reads it with
-// `readStashedTokenUsage`.
+// `addStashedTokenUsage`; the stage runner reads it with
+// `readStashedTokenUsage`. The stash holds the sum over every attempt the
+// provider reported usage for — rejected attempts included, since they were
+// spent all the same.
 
 const TOKEN_USAGE_CHANNELS = new WeakMap<
     TStageContext,
     Map<string, import("../llm/types.js").TLlmTokenUsage>
 >()
 
-export function stashTokenUsage(
+export function addStashedTokenUsage(
     ctx: TStageContext,
     stageId: string,
     usage: import("../llm/types.js").TLlmTokenUsage
@@ -105,7 +107,27 @@ export function stashTokenUsage(
         bucket = new Map()
         TOKEN_USAGE_CHANNELS.set(ctx, bucket)
     }
-    bucket.set(stageId, usage)
+    const previous = bucket.get(stageId)
+    if (previous === undefined) {
+        // Copy the fields one by one: the record may come from a provider,
+        // so it can hold `reasoning: undefined` or fields of its own, and
+        // neither may reach the reported usage.
+        const first: import("../llm/types.js").TLlmTokenUsage = {
+            input: usage.input,
+            output: usage.output,
+        }
+        if (usage.reasoning !== undefined) first.reasoning = usage.reasoning
+        bucket.set(stageId, first)
+        return
+    }
+    const sum: import("../llm/types.js").TLlmTokenUsage = {
+        input: previous.input + usage.input,
+        output: previous.output + usage.output,
+    }
+    if (previous.reasoning !== undefined || usage.reasoning !== undefined) {
+        sum.reasoning = (previous.reasoning ?? 0) + (usage.reasoning ?? 0)
+    }
+    bucket.set(stageId, sum)
 }
 
 export function readStashedTokenUsage(

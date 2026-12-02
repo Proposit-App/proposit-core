@@ -720,7 +720,9 @@ export interface TArgumentEvaluation {
      * `survivingSupportingPremisesTrue`, `conclusionTrue` and
      * `premisesHoldConclusionFalse` all range over the four values;
      * `premiseSetSatisfiable` stays three-valued, since it is a classical
-     * search over the premise set alone.
+     * search over the premise set alone. `contestedVariableIds` and
+     * `contestedClaimIds` list what came out contested, by variable and by
+     * claim, and are the facts to read for a conflict.
      *
      * The result is a set of orthogonal facts, not a single outcome. In
      * particular `survivingSupportingPremisesTrue` covers the argument's

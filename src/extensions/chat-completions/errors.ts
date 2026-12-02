@@ -34,7 +34,13 @@
 //   * `NonRetryableLlmError` — no tag; the framework classifies it as
 //     `non_retryable` and surfaces it immediately. Used for 400/401/403
 //     and other unrecoverable 4xx.
+//
+// `SchemaValidationLlmError` also carries `tokenUsage` when the provider
+// threw after a response it was billed for (empty or malformed content);
+// the framework reads that property, as it reads `retryReason`, and adds
+// it to the stage's usage.
 
+import type { TLlmTokenUsage } from "../../lib/llm/types.js"
 import { categorizeHttpError } from "../llm-http/errors.js"
 
 export class TransientLlmError extends Error {
@@ -87,9 +93,21 @@ export class SchemaValidationLlmError extends Error {
     public readonly retryReason = "transient" as const
     public readonly status?: number
 
-    constructor(args: { message: string; status?: number }) {
+    /**
+     * The usage of the response this error rejects, when the provider threw
+     * after a response it was billed for. The pipeline framework adds it to
+     * the stage's token usage. Absent (not `undefined`) otherwise.
+     */
+    declare public readonly tokenUsage?: TLlmTokenUsage
+
+    constructor(args: {
+        message: string
+        status?: number
+        tokenUsage?: TLlmTokenUsage
+    }) {
         super(args.message)
         this.name = "SchemaValidationLlmError"
+        if (args.tokenUsage !== undefined) this.tokenUsage = args.tokenUsage
         this.status = args.status
     }
 }

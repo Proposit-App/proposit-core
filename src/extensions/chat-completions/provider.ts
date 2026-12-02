@@ -199,6 +199,7 @@ export function createChatCompletionsProvider(
             throw new SchemaValidationLlmError({
                 message:
                     "The chat-completions endpoint returned no assistant content.",
+                tokenUsage,
             })
         }
         let parsed: unknown
@@ -217,6 +218,7 @@ export function createChatCompletionsProvider(
                 message: `The chat-completions endpoint returned malformed JSON in structured-output content: ${
                     err instanceof Error ? err.message : String(err)
                 }`,
+                tokenUsage,
             })
         }
         debugLlmResponse({

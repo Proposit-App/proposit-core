@@ -3,7 +3,8 @@
 // Pure builders — they hold no state between calls, so every test still
 // composes its own fixture inline (repo convention). A test names claims by
 // letter; the builder creates the claim, the claim-bound variable and the
-// expression tree, and hands back the IDs the assertions need.
+// expression tree, and hands back the IDs the assertions need. A test that
+// needs a claim bound by a second variable declares it in `extraVariables`.
 
 import { ArgumentEngine, ClaimLibrary } from "../../src/lib/index.js"
 import type { TCoreClaimType } from "../../src/lib/schemata/index.js"
@@ -62,6 +63,13 @@ export interface TBuildArgumentInput {
     derivations?: { derivedClaim: string; tree: TNode }[]
     /** Claim types by name; anything unlisted is created as `"normal"`. */
     claimTypes?: Record<string, TCoreClaimType>
+    /**
+     * Further variables bound to a claim another name already creates. `name`
+     * is how the trees refer to the variable; `claim` is the existing claim's
+     * name; `version` binds that claim version, freezing the claim as many
+     * times as needed to create it (default 0).
+     */
+    extraVariables?: { name: string; claim: string; version?: number }[]
 }
 
 export interface TBuiltArgument {
@@ -94,6 +102,25 @@ export function buildArgument(input: TBuildArgumentInput): TBuiltArgument {
         const variable = engine.ensureClaimBoundVariable(claim.id)
         variableIds.set(name, variable.id)
         return variable.id
+    }
+
+    for (const extra of input.extraVariables ?? []) {
+        variableIdFor(extra.claim)
+        const claimId = `claim-${extra.claim}`
+        const claimVersion = extra.version ?? 0
+        while (claimLib.getCurrent(claimId)!.version < claimVersion) {
+            claimLib.freeze(claimId)
+        }
+        const variableId = `var-${extra.name}`
+        engine.addVariable({
+            id: variableId,
+            argumentId: argument.id,
+            argumentVersion: argument.version,
+            symbol: extra.name,
+            claimId,
+            claimVersion,
+        })
+        variableIds.set(extra.name, variableId)
     }
 
     let exprSeq = 0

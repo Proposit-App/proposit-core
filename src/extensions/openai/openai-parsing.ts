@@ -245,7 +245,10 @@ export function extractAssistantText(
     return undefined
 }
 
-export function safeParseJson(raw: string): unknown {
+export function safeParseJson(
+    raw: string,
+    tokenUsage?: TLlmTokenUsage
+): unknown {
     try {
         return JSON.parse(raw) as unknown
     } catch (err) {
@@ -253,6 +256,7 @@ export function safeParseJson(raw: string): unknown {
             message: `OpenAI returned malformed JSON in structured-output text: ${
                 err instanceof Error ? err.message : String(err)
             }`,
+            tokenUsage,
         })
     }
 }
