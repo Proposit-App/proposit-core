@@ -1,0 +1,6 @@
+tcw-version: 4.2.0
+title: Keep premise objects valid across a rollback
+stage: request
+priority: medium
+tags:
+- bug
