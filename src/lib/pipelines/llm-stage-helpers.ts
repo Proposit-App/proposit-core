@@ -47,6 +47,7 @@ import {
     LlmStageRetryExhaustedError,
     StageAbortedError,
     addStashedTokenUsage,
+    copyTokenUsage,
     now,
 } from "./stage-primitives.js"
 import type { TRetryPolicy, TRetryReason } from "./stage-primitives.js"
@@ -627,7 +628,10 @@ async function runLlmStageAttempt<TOutput>(
                 user: userMessage,
             },
             output: response.output,
-            tokenUsage: response.tokenUsage,
+            tokenUsage:
+                responseUsage === undefined
+                    ? { input: 0, output: 0 }
+                    : copyTokenUsage(responseUsage),
             rawResponseId: response.rawResponseId,
             validationError,
             at: now(),

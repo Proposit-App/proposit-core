@@ -108,26 +108,47 @@ export function addStashedTokenUsage(
         TOKEN_USAGE_CHANNELS.set(ctx, bucket)
     }
     const previous = bucket.get(stageId)
-    if (previous === undefined) {
-        // Copy the fields one by one: the record may come from a provider,
-        // so it can hold `reasoning: undefined` or fields of its own, and
-        // neither may reach the reported usage.
-        const first: import("../llm/types.js").TLlmTokenUsage = {
-            input: usage.input,
-            output: usage.output,
-        }
-        if (usage.reasoning !== undefined) first.reasoning = usage.reasoning
-        bucket.set(stageId, first)
-        return
+    bucket.set(
+        stageId,
+        previous === undefined
+            ? copyTokenUsage(usage)
+            : sumTokenUsage(previous, usage)
+    )
+}
+
+/**
+ * A copy of a usage record holding only `input`, `output`, and `reasoning`
+ * when it is defined. A record that came from a provider can hold
+ * `reasoning: undefined` or fields of its own, and neither may reach a usage
+ * the library reports.
+ */
+export function copyTokenUsage(
+    usage: import("../llm/types.js").TLlmTokenUsage
+): import("../llm/types.js").TLlmTokenUsage {
+    const copy: import("../llm/types.js").TLlmTokenUsage = {
+        input: usage.input,
+        output: usage.output,
     }
+    if (usage.reasoning !== undefined) copy.reasoning = usage.reasoning
+    return copy
+}
+
+/**
+ * The sum of two usage records. `reasoning` is present when either side has
+ * it, and absent otherwise.
+ */
+export function sumTokenUsage(
+    a: import("../llm/types.js").TLlmTokenUsage,
+    b: import("../llm/types.js").TLlmTokenUsage
+): import("../llm/types.js").TLlmTokenUsage {
     const sum: import("../llm/types.js").TLlmTokenUsage = {
-        input: previous.input + usage.input,
-        output: previous.output + usage.output,
+        input: a.input + b.input,
+        output: a.output + b.output,
     }
-    if (previous.reasoning !== undefined || usage.reasoning !== undefined) {
-        sum.reasoning = (previous.reasoning ?? 0) + (usage.reasoning ?? 0)
+    if (a.reasoning !== undefined || b.reasoning !== undefined) {
+        sum.reasoning = (a.reasoning ?? 0) + (b.reasoning ?? 0)
     }
-    bucket.set(stageId, sum)
+    return sum
 }
 
 export function readStashedTokenUsage(

@@ -147,8 +147,9 @@ export function populateFromGrounding<
         engine.ensureClaimBoundVariable(id)
     )
 
-    // Capture the current Q-root expression id so we can replace it
-    // atomically. After this point, mutations on `pe` rebuild the tree.
+    // Capture the current Q-root expression id so the tree can be rebuilt
+    // in this one call. After this point, mutations on `pe` rebuild the
+    // tree.
     // From this point onward up to the final addExpression call, the
     // tree passes through empty and partial states, which subscribers are
     // notified of (see the note on what listeners see at the top of this

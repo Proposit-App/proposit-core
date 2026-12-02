@@ -28,7 +28,11 @@ import {
     failureRetryReason,
 } from "./llm-stage-helpers.js"
 import type { TRetryReason } from "./stage-primitives.js"
-import { PipelineConfigurationError, now } from "./stage-primitives.js"
+import {
+    PipelineConfigurationError,
+    copyTokenUsage,
+    now,
+} from "./stage-primitives.js"
 import {
     makeStageContext,
     runOneStage,
@@ -503,7 +507,10 @@ export async function completeStage(
         attempt,
         prompts: { system: "", user: "" },
         output: callOutput,
-        tokenUsage: retrieved.tokenUsage ?? { input: 0, output: 0 },
+        tokenUsage:
+            retrieved.tokenUsage === undefined
+                ? { input: 0, output: 0 }
+                : copyTokenUsage(retrieved.tokenUsage),
         rawResponseId: retrieved.rawResponseId,
         validationError: validated.validationError,
         at: now(),
@@ -529,7 +536,7 @@ export async function completeStage(
                   kind: "stage:end",
                   stageId,
                   status: validated.outcome,
-                  tokenUsage: retrieved.tokenUsage,
+                  tokenUsage: copyTokenUsage(retrieved.tokenUsage),
                   at: now(),
               }
             : {
@@ -548,7 +555,7 @@ export async function completeStage(
         result.output = validated.output
     }
     if (retrieved.tokenUsage !== undefined) {
-        result.tokenUsage = retrieved.tokenUsage
+        result.tokenUsage = copyTokenUsage(retrieved.tokenUsage)
     }
     if (retryReason !== undefined) {
         result.retryReason = retryReason
