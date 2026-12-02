@@ -1713,41 +1713,84 @@ export class PremiseEngine<
         expressionIndex?: Map<string, string>,
         generateId?: () => string
     ): PremiseEngine<TArg, TPremise, TExpr, TVar> {
-        // Normalize checksumConfig in case the snapshot went through a JSON
-        // round-trip that converted Sets to arrays or empty objects.
-        const normalizedConfig: TLogicEngineOptions | undefined =
-            snapshot.config
-                ? {
-                      ...snapshot.config,
-                      checksumConfig: normalizeChecksumConfig(
-                          snapshot.config.checksumConfig
-                      ),
-                      generateId: generateId ?? snapshot.config.generateId,
-                  }
-                : generateId
-                  ? { generateId }
-                  : snapshot.config
         const pe = new PremiseEngine<TArg, TPremise, TExpr, TVar>(
             snapshot.premise,
             { argument, variables, expressionIndex },
-            normalizedConfig
+            PremiseEngine.snapshotConfig(snapshot, generateId)
         )
-        // Restore expressions from the snapshot
-        pe.expressions = ExpressionManager.fromSnapshot<TExpr>(
+        pe.resetFromSnapshot(
+            snapshot,
+            argument,
+            variables,
+            expressionIndex,
+            generateId
+        )
+        return pe
+    }
+
+    /**
+     * The options a premise restored from `snapshot` runs with: the
+     * snapshot's own, with the checksum config normalized in case the
+     * snapshot went through a JSON round-trip that turned Sets into arrays or
+     * empty objects, and `generateId` taking precedence when given.
+     */
+    private static snapshotConfig(
+        snapshot: TPremiseEngineSnapshot<
+            TCorePremise,
+            TCorePropositionalExpression
+        >,
+        generateId: (() => string) | undefined
+    ): TLogicEngineOptions | undefined {
+        if (snapshot.config) {
+            return {
+                ...snapshot.config,
+                checksumConfig: normalizeChecksumConfig(
+                    snapshot.config.checksumConfig
+                ),
+                generateId: generateId ?? snapshot.config.generateId,
+            }
+        }
+        return generateId ? { generateId } : snapshot.config
+    }
+
+    /**
+     * Puts this premise engine in exactly the state `fromSnapshot` gives a
+     * new one built from the same arguments, keeping only its identity and
+     * the callbacks its argument wired. Its checksums are recomputed on the
+     * next read, and it is no longer detached. `fromSnapshot` itself builds
+     * through this method, so the two cannot drift apart.
+     *
+     * @internal
+     */
+    public resetFromSnapshot(
+        snapshot: TPremiseEngineSnapshot<TPremise, TExpr>,
+        argument: TOptionalChecksum<TArg>,
+        variables: VariableManager<TVar>,
+        expressionIndex?: Map<string, string>,
+        generateId?: () => string
+    ): void {
+        const config = PremiseEngine.snapshotConfig(snapshot, generateId)
+        this.premise = { ...snapshot.premise }
+        this.argument = argument
+        this.checksumConfig = config?.checksumConfig
+        this.variables = variables
+        this.expressionIndex = expressionIndex
+        this.generateId = config?.generateId ?? defaultGenerateId
+        this.expressions = ExpressionManager.fromSnapshot<TExpr>(
             snapshot.expressions,
             generateId
         )
-        // Restore rootExpressionId from snapshot
-        pe.rootExpressionId = snapshot.rootExpressionId
-        // Rebuild the expressionsByVariableId index
-        pe.rebuildVariableIndex()
-        // Populate the shared expression index if provided
+        this.rootExpressionId = snapshot.rootExpressionId
+        this.rebuildVariableIndex()
         if (expressionIndex) {
-            for (const expr of pe.expressions.toArray()) {
-                expressionIndex.set(expr.id, pe.getId())
+            for (const expr of this.expressions.toArray()) {
+                expressionIndex.set(expr.id, this.premise.id)
             }
         }
-        return pe
+        this.checksumDirty = true
+        this.cachedMetaChecksum = undefined
+        this.cachedDescendantChecksum = undefined
+        this.cachedCombinedChecksum = undefined
     }
 
     /**
