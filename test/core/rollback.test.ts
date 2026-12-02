@@ -403,3 +403,92 @@ describe("ArgumentEngine rollback keeps premise objects", () => {
         )
     })
 })
+
+describe("ArgumentEngine failed edits", () => {
+    it("a nested failure undoes the outer edit", () => {
+        const { engine } = permissiveEngine()
+        engine.createPremiseWithId("p1")
+        const before = engine.snapshot()
+
+        expect(() =>
+            engine.runChecked(() => {
+                engine.createPremiseWithId("p9")
+                engine.failNextCheck = true
+                engine.addVariable(makeVar("v1", "P"))
+            })
+        ).toThrow(InvariantViolationError)
+
+        expect(engine.hasPremise("p9")).toBe(false)
+        expect(engine.snapshot()).toEqual(before)
+    })
+
+    describe("a refused edit that changed nothing notifies no one", () => {
+        it("when the edit throws a plain error", () => {
+            const { engine } = permissiveEngine()
+            engine.createPremiseWithId("p1")
+            const reactive = engine.getSnapshot()
+            const counter = countCalls(engine)
+
+            expect(() => engine.createPremiseWithId("p1")).toThrow(
+                /already exists/
+            )
+
+            expect(counter.calls).toBe(0)
+            expect(engine.getSnapshot()).toBe(reactive)
+        })
+
+        it("when the edit throws an InvariantViolationError", () => {
+            const { engine } = permissiveEngine()
+            engine.createPremiseWithId("p1")
+            const reactive = engine.getSnapshot()
+            const counter = countCalls(engine)
+
+            expect(() =>
+                engine.createPremise({
+                    type: "derivation",
+                    derivedClaimId: "no-such-claim",
+                })
+            ).toThrow(InvariantViolationError)
+
+            expect(counter.calls).toBe(0)
+            expect(engine.getSnapshot()).toBe(reactive)
+        })
+    })
+
+    it("a failed edit subscribers heard about notifies again", () => {
+        const { engine } = permissiveEngine()
+        engine.createPremiseWithId("p1")
+        const before = engine.getSnapshot()
+        const seen: string[][] = []
+        engine.subscribe(() => {
+            seen.push(Object.keys(engine.getSnapshot().premises))
+        })
+
+        expect(() =>
+            engine.runChecked(() => {
+                engine.createPremiseWithId("p2")
+                throw new Error("stop")
+            })
+        ).toThrow("stop")
+
+        expect(seen).toEqual([["p1", "p2"], ["p1"]])
+        expect(engine.getSnapshot()).toEqual(before)
+    })
+
+    it("a rejected rollback notifies no one", () => {
+        const { engine } = permissiveEngine()
+        engine.createPremiseWithId("p1")
+        const reactive = engine.getSnapshot()
+        const counter = countCalls(engine)
+        const bad = {
+            ...engine.snapshot(),
+            premises: [],
+            conclusionPremiseId: "nonexistent",
+        }
+
+        expect(() => engine.rollback(bad)).toThrow(InvariantViolationError)
+
+        expect(counter.calls).toBe(0)
+        expect(engine.getSnapshot()).toBe(reactive)
+    })
+})
