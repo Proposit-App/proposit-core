@@ -29,19 +29,17 @@
 // when the caller was originally in assistive mode). Any code that
 // builds a tree step by step should follow the same pattern.
 //
-// **What listeners see.** The factory is not atomic for subscribers.
-// The expression-tree replacement proceeds as
+// **What listeners see.** The expression-tree replacement proceeds as
 // `removeExpression(nakedRoot)` followed by sequential `addExpression`
-// calls for the populated IMPLIES/OR/var skeleton, and each of those
-// calls runs the premise's mutation callback, which notifies every
-// listener registered with `engine.subscribe`. A listener that reads
-// `getSnapshot()` therefore sees the intermediate states: the tree
-// empty after the naked root is removed, then an IMPLIES with fewer
-// children than it will end with. Each supporting variable that
-// `ensureClaimBoundVariable` creates notifies once as well. Code that
-// does not subscribe sees only the state before the call and the state
-// after it: everything runs in one synchronous call, and nothing else
-// runs on the engine meanwhile (JS is single-threaded).
+// calls for the populated IMPLIES/OR/var skeleton, so the tree passes
+// through empty and partial states. Each of those calls, and each
+// supporting variable `ensureClaimBoundVariable` creates, asks the engine
+// to notify its listeners; `ArgumentEngine.populateFromCitations` and
+// `populateFromAxioms` run this factory with notifications held, so a
+// listener registered with `engine.subscribe` is told once, after the
+// tree is complete, and never sees the intermediate states. A call that
+// builds nothing notifies no one. Calling this factory directly, outside
+// those methods, does not hold notifications.
 //
 // Return shape:
 //   { kind: 'populated' | 'no-op',
@@ -147,12 +145,12 @@ export function populateFromGrounding<
         engine.ensureClaimBoundVariable(id)
     )
 
-    // Capture the current Q-root expression id so we can replace it
-    // atomically. After this point, mutations on `pe` rebuild the tree.
+    // Capture the current Q-root expression id so the tree can be rebuilt
+    // in this one call. After this point, mutations on `pe` rebuild the
+    // tree.
     // From this point onward up to the final addExpression call, the
-    // tree passes through empty and partial states, which subscribers are
-    // notified of (see the note on what listeners see at the top of this
-    // file).
+    // tree passes through empty and partial states (see the note on what
+    // listeners see at the top of this file).
     const nakedRoot = pe.getRootExpression()!
     const qVariableId = (nakedRoot as { variableId: string }).variableId
     const argId = engine.getArgument().id

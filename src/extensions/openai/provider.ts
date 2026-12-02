@@ -40,6 +40,7 @@ import {
     debugLlmRequest,
     debugLlmResponse,
 } from "../../lib/pipelines/debug-log.js"
+import { sumTokenUsage } from "../../lib/pipelines/stage-primitives.js"
 import { typeboxToOpenAiSchema } from "./structured-output.js"
 import {
     deriveSchemaName,
@@ -67,7 +68,6 @@ import {
 import {
     extractAssistantText,
     extractUsage,
-    mergeUsage,
     pickFunctionCalls,
     safeParseJson,
 } from "./openai-parsing.js"
@@ -339,7 +339,7 @@ export function createOpenAiResponsesProvider(
             // `lastResponseId`; fall back to the terminal envelope id for
             // the synchronous / poll paths where no mid-flight id fires.
             lastResponseId = envelope.id ?? lastResponseId
-            lastUsage = mergeUsage(lastUsage, extractUsage(envelope))
+            lastUsage = sumTokenUsage(lastUsage, extractUsage(envelope))
 
             if (envelope.status === "failed") {
                 const err = envelope.error

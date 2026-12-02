@@ -35,7 +35,9 @@
     `includeDiagnostics: false`. Only variables that some evaluated premise uses
     count. Variables bound to one claim at different claim versions count as one
     claim. Nothing else in the result changes: it is a report, and an argument
-    with a contested claim evaluates exactly as before. If you join each claim's
+    with a contested claim evaluates exactly as before. A premise the reader
+    struck still counts for the values the reader assigned its variables,
+    though not for values it would have derived. If you join each claim's
     variable values yourself to find such claims, you can read this field
     instead.
 
@@ -79,14 +81,14 @@
   variable.** Calling it for a claim the argument did not use yet added the
   variable without telling listeners or updating the live snapshot. It now
   does both; when the variable already exists, it still changes nothing.
-  `populateFromCitations` and `populateFromAxioms` may notify one extra time
-  for each variable they create.
-- **Documentation: populating a derivation premise is not atomic for
-  listeners.** The reference said `populateFromCitations` and
-  `populateFromAxioms` replace the tree atomically. A listener registered
-  with `subscribe` is in fact called after each step of the rebuild and can
-  see the tree empty or partly built; this has always been so. Read the
-  result after the call returns if you need the finished tree.
+
+- **Populating a derivation premise notifies listeners once.**
+  `populateFromCitations` and `populateFromAxioms` rebuild the premise's
+  tree in several steps, and each step called the listeners registered with
+  `subscribe`, so a screen re-rendering on each call could show the premise
+  empty or half-built (five calls for one citation). Listeners are now
+  called once, after the tree is complete, and not at all when there is
+  nothing to build. If you counted these notifications, expect fewer.
 
 - **Token totals include attempts whose output was rejected.** When an LLM
   stage's answer failed its output schema or its `checkOutput`, the tokens that
@@ -104,3 +106,21 @@
     the rejected attempts yourself from `stage:llm-call` events, stop, or you
     will count them twice. The background launch-and-complete path already
     counted each completion and is unchanged.
+
+- **Usage on the `stage:llm-call` event and from `completeStage` holds only
+  usage fields.** The usage on each `stage:llm-call` event, and on
+  `completeStage`'s `stage:end` event and result, was the provider's own
+  record as given, so a field of the provider's own or a `reasoning` key
+  holding `undefined` came through. It now holds `input`, `output`, and
+  `reasoning` when there is one. A `stage:llm-call` whose response carried no
+  well-formed usage now reports `{ input: 0, output: 0 }` instead of whatever
+  the provider returned, and `completeStage` treats a missing or malformed
+  `retrieved.tokenUsage` (for example `null` from a stored row) as no usage.
+- **A conversation's running total keeps reasoning tokens.** The
+  `tokenUsage` of a conversation from `createConversation` added up `input`
+  and `output` across turns and dropped `reasoning`. It now adds `reasoning`
+  too, and has the key whenever any turn reported it.
+- **A stage that runs an `llmStage` inside it reports that stage's usage.**
+  A hand-written stage whose `run` calls an `llmStage`'s `run` with its own
+  context, where the inner stage has a different id, reported no usage on
+  its `stage:end`, and the pipeline total left it out. Both now include it.

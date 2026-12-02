@@ -79,15 +79,21 @@
   lookup-or-create body moved to a private `findOrCreateClaimBoundVariable`,
   which `createPremiseWithId` calls so a derivation premise still records
   its variable only in its own changeset. `populateFromCitations` and
-  `populateFromAxioms` call the public method and so notify once more per
-  variable they create.
-- The comments in `src/lib/grammar/populate-from.ts` and the
-  `populateFromCitations` entry in `docs/api-reference.md` no longer claim
-  the rebuild is atomic for listeners. Each `removeExpression` and
-  `addExpression` inside `buildWithoutAutoNormalization` runs the premise's
-  mutation callback, which notifies subscribers, so a listener reading
-  `getSnapshot()` sees the tree empty and then partly built. Behaviour is
-  unchanged; only the description was wrong.
+  `populateFromAxioms` call the public method, inside their notification
+  hold, so it adds no notification of its own there.
+- `populateFromCitations` and `populateFromAxioms` now run the factory
+  inside a new private `ArgumentEngine.holdNotifications`, which makes
+  `notifySubscribers` record that a notification is owed while a hold is
+  active and sends one when the outermost hold ends (also when the wrapped
+  call throws). Each `removeExpression`/`addExpression` inside
+  `buildWithoutAutoNormalization`, and each variable
+  `ensureClaimBoundVariable` creates, used to notify on its own, so a
+  listener reading `getSnapshot()` saw the tree empty and then partly built
+  (5 notifications for one citation, 9 for two). The comments in
+  `src/lib/grammar/populate-from.ts` and the `populateFromCitations` entry
+  in `docs/api-reference.md` describe the new behaviour. Pinned by
+  "populating a derivation premise notifies listeners once" in
+  `test/grammar/populate-from.test.ts`.
 
 Pinned by `test/core/reactive.test.ts` ("getSnapshot argument entry follows
 every edit", "getSnapshot argument entry keeps its identity when unchanged",
@@ -121,3 +127,35 @@ every edit", "getSnapshot argument entry keeps its identity when unchanged",
   test in `test/conversation/conversation.test.ts`. The existing
   `executeStage` replay test now expects the rejected first attempt's usage
   in its total (`{ input: 12, output: 23 }`).
+- `wellFormedUsage`, `copyTokenUsage` and `sumTokenUsage` (internal, in
+  `src/lib/pipelines/stage-primitives.ts`; `wellFormedUsage` moved there from
+  `llm-stage-helpers.ts`) check a usage record against
+  `LlmTokenUsageSchema`, copy only `input`, `output` and a defined
+  `reasoning`, and add two records. `addStashedTokenUsage` uses them;
+  `llmStage`'s `stage:llm-call` event reports the checked response usage
+  through `copyTokenUsage`, or `{ input: 0, output: 0 }` when the response
+  carried none that passed the check; `completeStage` checks
+  `retrieved.tokenUsage` once, copies it onto its `stage:llm-call`,
+  `stage:end` and result, and treats a missing or malformed one (`null`, a
+  missing field) as no usage instead of throwing or passing it through;
+  `createConversation`'s running total, `executePipeline`'s aggregate
+  (`scheduler.ts`) and the OpenAI provider's per-round sum all use
+  `sumTokenUsage`, and the provider's private `mergeUsage` is removed. Pinned
+  by new tests in `test/pipelines/pipelines.test.ts` (llm-call usage fields,
+  zero usage, retrieved usage fields, malformed retrieved usage) and
+  `test/conversation/conversation.test.ts` (reasoning across turns, no
+  reasoning key when none was reported).
+- A comment in `populateFromGrounding` (`src/lib/grammar/populate-from.ts`)
+  no longer says the tree is replaced atomically.
+- `contestedClaimIds`'s documentation (type JSDoc, `docs/api-reference.md`,
+  the skill's evaluation doc) now says a struck premise still counts for the
+  values the reader assigned, not for values it would have derived.
+- `readStashedTokenUsage` (internal, `src/lib/pipelines/stage-primitives.ts`)
+  now takes only the stage context and sums every usage stashed for it,
+  whatever stage id it was stashed under. A context belongs to one stage run,
+  so this is still that run's usage, but an `llmStage` that a hand-written
+  stage runs under an id of its own (its own `cfg.id`, not the outer stage's)
+  is now counted on the outer stage's `stage:end` and in the pipeline total
+  instead of being dropped. Pinned by "counts usage of an llmStage a
+  hand-written stage runs under another id" in
+  `test/pipelines/pipelines.test.ts`.

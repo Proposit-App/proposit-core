@@ -276,17 +276,3 @@ export function extractUsage(
     }
     return result
 }
-
-export function mergeUsage(
-    accumulated: TLlmTokenUsage,
-    next: TLlmTokenUsage
-): TLlmTokenUsage {
-    const merged: TLlmTokenUsage = {
-        input: accumulated.input + next.input,
-        output: accumulated.output + next.output,
-    }
-    if (accumulated.reasoning !== undefined || next.reasoning !== undefined) {
-        merged.reasoning = (accumulated.reasoning ?? 0) + (next.reasoning ?? 0)
-    }
-    return merged
-}

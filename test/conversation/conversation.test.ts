@@ -398,6 +398,89 @@ describe("createConversation", () => {
         expect(convo.tokenUsage).toEqual({ input: 220, output: 110 })
     })
 
+    it("accumulates reasoning tokens across turns", async () => {
+        const responses: TMockResponse[] = [
+            {
+                kind: "ok",
+                output: mockOutput(),
+                tokenUsage: { input: 100, output: 50, reasoning: 7 },
+            },
+            {
+                kind: "ok",
+                output: mockOutput(),
+                tokenUsage: { input: 120, output: 60 },
+            },
+            {
+                kind: "ok",
+                output: mockOutput(),
+                tokenUsage: { input: 10, output: 5, reasoning: 3 },
+            },
+        ]
+        const llm = createMockLlmProvider({
+            responses: { test: responses },
+        })
+        const convo = createConversation({ llm })
+        const stage = llmStage({
+            id: "test",
+            dependsOn: [],
+            outputSchema: ParsedArgumentResponseSchema,
+            model: "gpt-5.5",
+            buildPrompt: () => ({
+                system: "<!--stage-id:test-->\nTest stage",
+                user: "",
+            }),
+        })
+
+        await convo.turn(stage, { userMessage: "first" })
+        expect(convo.tokenUsage).toEqual({
+            input: 100,
+            output: 50,
+            reasoning: 7,
+        })
+
+        await convo.turn(stage, { userMessage: "second" })
+        expect(convo.tokenUsage).toEqual({
+            input: 220,
+            output: 110,
+            reasoning: 7,
+        })
+
+        await convo.turn(stage, { userMessage: "third" })
+        expect(convo.tokenUsage).toEqual({
+            input: 230,
+            output: 115,
+            reasoning: 10,
+        })
+    })
+
+    it("reports no reasoning key when no turn reported reasoning", async () => {
+        const llm = createMockLlmProvider({
+            responses: {
+                test: [
+                    {
+                        kind: "ok",
+                        output: mockOutput(),
+                        tokenUsage: { input: 1, output: 1 },
+                    },
+                ],
+            },
+        })
+        const convo = createConversation({ llm })
+        const stage = llmStage({
+            id: "test",
+            dependsOn: [],
+            outputSchema: ParsedArgumentResponseSchema,
+            model: "gpt-5.5",
+            buildPrompt: () => ({
+                system: "<!--stage-id:test-->\nTest stage",
+                user: "",
+            }),
+        })
+
+        await convo.turn(stage, { userMessage: "first" })
+        expect(Object.keys(convo.tokenUsage)).toEqual(["input", "output"])
+    })
+
     it("supports branchFrom for tree-shaped chaining", async () => {
         const responses: TMockResponse[] = [
             { kind: "ok", output: mockOutput() },

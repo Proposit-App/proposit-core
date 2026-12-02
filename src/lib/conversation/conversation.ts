@@ -12,6 +12,7 @@ import type { TStage } from "../pipelines/types.js"
 import type { TLlmTokenUsage, TResponseId } from "../llm/types.js"
 import type { TExecuteTurnDeps, TTurnInput, TTurnResult } from "./turn.js"
 import { runTurn } from "./turn.js"
+import { sumTokenUsage } from "../pipelines/stage-primitives.js"
 
 // -- Public types ----------------------------------------------------------
 
@@ -91,10 +92,10 @@ export function createConversation(deps: TExecuteTurnDeps): TConversation {
             // has one, belongs to a response the stage rejected or never
             // finished, and no id would drop the whole conversation.
             if (completed) lastResponseId = result.responseId
-            cumulativeTokens = {
-                input: cumulativeTokens.input + result.tokenUsage.input,
-                output: cumulativeTokens.output + result.tokenUsage.output,
-            }
+            cumulativeTokens = sumTokenUsage(
+                cumulativeTokens,
+                result.tokenUsage
+            )
 
             return result
         },

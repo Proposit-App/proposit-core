@@ -1,10 +1,13 @@
 // Leaf definitions shared by the stage helpers, the stage runner and the
 // scheduler: the retry policy and its reasons, the errors a stage run can
-// end in, the token-usage side channel, and the clock. Kept in a module of
-// its own that imports only types, so the modules that use these can import
-// them without importing each other.
+// end in, the token-usage side channel and its helpers, and the clock. Kept
+// in a module of its own that imports nothing from the other pipeline modules
+// (only their types, the usage schema and `typebox`), so the modules that use
+// these can import them without importing each other.
 
+import { Value } from "typebox/value"
 import type { TStageContext } from "./types.js"
+import { LlmTokenUsageSchema } from "../llm/types.js"
 
 export class PipelineConfigurationError extends Error {
     public readonly code:
@@ -108,33 +111,83 @@ export function addStashedTokenUsage(
         TOKEN_USAGE_CHANNELS.set(ctx, bucket)
     }
     const previous = bucket.get(stageId)
-    if (previous === undefined) {
-        // Copy the fields one by one: the record may come from a provider,
-        // so it can hold `reasoning: undefined` or fields of its own, and
-        // neither may reach the reported usage.
-        const first: import("../llm/types.js").TLlmTokenUsage = {
-            input: usage.input,
-            output: usage.output,
-        }
-        if (usage.reasoning !== undefined) first.reasoning = usage.reasoning
-        bucket.set(stageId, first)
-        return
-    }
-    const sum: import("../llm/types.js").TLlmTokenUsage = {
-        input: previous.input + usage.input,
-        output: previous.output + usage.output,
-    }
-    if (previous.reasoning !== undefined || usage.reasoning !== undefined) {
-        sum.reasoning = (previous.reasoning ?? 0) + (usage.reasoning ?? 0)
-    }
-    bucket.set(stageId, sum)
+    bucket.set(
+        stageId,
+        previous === undefined
+            ? copyTokenUsage(usage)
+            : sumTokenUsage(previous, usage)
+    )
 }
 
-export function readStashedTokenUsage(
-    ctx: TStageContext,
-    stageId: string
+/**
+ * The value itself when it is a well-formed usage record, otherwise
+ * `undefined`. Every usage that comes from outside the pipeline — a
+ * provider's response, a thrown error, a retrieved background response —
+ * passes through it before it is reported or added up: the type promises a
+ * record, but a provider written in plain JavaScript, a value cast past the
+ * type, or one rebuilt from storage can be anything, and a missing field
+ * would turn a running total into `NaN`.
+ */
+export function wellFormedUsage(
+    usage: unknown
 ): import("../llm/types.js").TLlmTokenUsage | undefined {
-    return TOKEN_USAGE_CHANNELS.get(ctx)?.get(stageId)
+    return Value.Check(LlmTokenUsageSchema, usage) ? usage : undefined
+}
+
+/**
+ * A copy of a usage record holding only `input`, `output`, and `reasoning`
+ * when it is defined. A record that came from a provider can hold
+ * `reasoning: undefined` or fields of its own, and neither may reach a usage
+ * the library reports.
+ */
+export function copyTokenUsage(
+    usage: import("../llm/types.js").TLlmTokenUsage
+): import("../llm/types.js").TLlmTokenUsage {
+    const copy: import("../llm/types.js").TLlmTokenUsage = {
+        input: usage.input,
+        output: usage.output,
+    }
+    if (usage.reasoning !== undefined) copy.reasoning = usage.reasoning
+    return copy
+}
+
+/**
+ * The sum of two usage records. `reasoning` is present when either side has
+ * it, and absent otherwise.
+ */
+export function sumTokenUsage(
+    a: import("../llm/types.js").TLlmTokenUsage,
+    b: import("../llm/types.js").TLlmTokenUsage
+): import("../llm/types.js").TLlmTokenUsage {
+    const sum: import("../llm/types.js").TLlmTokenUsage = {
+        input: a.input + b.input,
+        output: a.output + b.output,
+    }
+    if (a.reasoning !== undefined || b.reasoning !== undefined) {
+        sum.reasoning = (a.reasoning ?? 0) + (b.reasoning ?? 0)
+    }
+    return sum
+}
+
+/**
+ * Everything the stage run behind `ctx` stashed, summed over every stage id
+ * it was stashed under. A context belongs to one stage run, so this is that
+ * run's usage; summing across ids also counts an `llmStage` that a
+ * hand-written stage runs under an id of its own.
+ */
+export function readStashedTokenUsage(
+    ctx: TStageContext
+): import("../llm/types.js").TLlmTokenUsage | undefined {
+    const bucket = TOKEN_USAGE_CHANNELS.get(ctx)
+    if (bucket === undefined) return undefined
+    let total: import("../llm/types.js").TLlmTokenUsage | undefined
+    for (const usage of bucket.values()) {
+        total =
+            total === undefined
+                ? copyTokenUsage(usage)
+                : sumTokenUsage(total, usage)
+    }
+    return total
 }
 
 /**

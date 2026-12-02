@@ -24,7 +24,11 @@ import type {
     TStageStatus,
 } from "./types.js"
 import { depId, isOptionalDep } from "./types.js"
-import { PipelineConfigurationError, now } from "./stage-primitives.js"
+import {
+    PipelineConfigurationError,
+    now,
+    sumTokenUsage,
+} from "./stage-primitives.js"
 import {
     defaultPipelineGenerateId,
     makeStageContext,
@@ -417,14 +421,10 @@ export async function executePipeline<TInput, TOutput>(
         const record = records.get(stage.id)
         stageOutcomes[stage.id] = record?.outcome ?? "skipped"
         if (record?.tokenUsage) {
-            aggregatedTokens ??= { input: 0, output: 0 }
-            aggregatedTokens.input += record.tokenUsage.input
-            aggregatedTokens.output += record.tokenUsage.output
-            if (record.tokenUsage.reasoning !== undefined) {
-                aggregatedTokens.reasoning =
-                    (aggregatedTokens.reasoning ?? 0) +
-                    record.tokenUsage.reasoning
-            }
+            aggregatedTokens = sumTokenUsage(
+                aggregatedTokens ?? { input: 0, output: 0 },
+                record.tokenUsage
+            )
         }
     }
 

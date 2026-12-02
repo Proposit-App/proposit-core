@@ -4,11 +4,11 @@
 
 Before any model stage runs, the ingestion pipelines (the base stages, Scribe, and Scholar) should prepare the input text in a fixed, deterministic way: split it into numbered sentences (and, if needed, numbered words within a sentence). The model then refers to text by those numbers instead of copying the words and reporting character positions. The code turns the numbers into exact positions, which are correct by construction.
 
-That removes the need for most of `src/extensions/pipelines/base/source-anchors.ts`: the whitespace-insensitive match, the first-letter case flip, both rules in `approximateRange` ("reworded" and "joined") and their tie-breaking rules, and the arithmetic that adds a segment's model-reported start to a mention's model-reported offset (`finalize-response-v2.ts:244`, `:395-403`). To catch a wrong but in-range number, the model may still send its quote, and the code checks it only against the sentence it named. That check is local, with no search of the whole document.
+That removes the need for most of `src/extensions/pipelines/base/source-anchors.ts`: the whitespace-insensitive match, the first-letter case flip, both rules in `approximateRange` ("reworded" and "joined") and their tie-breaking rules, and the arithmetic that adds a segment's model-reported start to a mention's model-reported offset (`resolveSegmentStarts` in `src/extensions/pipelines/base/finalize/source-anchor-resolution.ts`, and the mention-offset sum later in that file). To catch a wrong but in-range number, the model may still send its quote, and the code checks it only against the sentence it named. That check is local, with no search of the whole document.
 
 ## Why
 
-The model is currently asked to copy free text, and the code then guesses where the copy came from. Every new way the model miscopies has added a layer to `source-anchors.ts` (whitespace, 68f2481; re-casing, 016554e; split emoji, a03e2c4 and bd2b2bb; reworded and spliced quotes, 7d95154 and ae411db). The file will keep growing. The anchors now also decide argument structure, not only highlighting: `scribe/source-attachment.ts:57` (`mentionRange`) uses a mention's position to decide which claim a linked source supports, so an approximate match can attach a source to the wrong claim.
+The model is currently asked to copy free text, and the code then guesses where the copy came from. Every new way the model miscopies has added a layer to `source-anchors.ts` (whitespace, 68f2481; re-casing, 016554e; split emoji, a03e2c4 and bd2b2bb; reworded and spliced quotes, 7d95154 and ae411db). The file will keep growing. The anchors now also decide argument structure, not only highlighting: `ingestion/scribe/source-attachment.ts` (`mentionRange`) uses a mention's position to decide which claim a linked source supports, so an approximate match can attach a source to the wrong claim.
 
 ## Requirements from the user
 
@@ -30,4 +30,12 @@ The user was reading `src/extensions/pipelines/base/source-anchors.ts` on 2026-0
 ## References
 
 - `2026-09-25-scribe-import-attaches-every-linked-source-to-the-claim-it-supports` (completed): added the approximate matching this would replace, and the position-based source attachment that depends on it.
-- A wider request was raised separately: one deterministic, documented preparation policy for every text input, in this library and in the applications that use it. This item's ingestion preparation should be one instance of that policy.
+- A wider idea, not tracked on this board: one deterministic, documented preparation policy for every text input, in this library and in the code that uses it. If it is adopted, this item's ingestion preparation should be one instance of it; nothing here waits on it.
+
+## Added 2026-12-02
+
+A backlog audit at v6.0.3 found the design problem unchanged and no other work
+covering it. The file and line references above were updated: commit
+`bed8b268` split `finalize-response-v2.ts` into an 11-line re-export, and the
+segment-start search now lives in
+`src/extensions/pipelines/base/finalize/source-anchor-resolution.ts`.

@@ -311,7 +311,9 @@ export interface TCoreArgumentEvaluationResult {
      *
      * Only claim-bound variables named by a premise the evaluation reads are
      * counted. Variables bound to one claim at different claim versions count
-     * as one claim. A report, never a verdict: no other field moves because a
+     * as one claim. A premise the reader struck still counts for the values
+     * the reader assigned its variables, though not for values it would have
+     * derived. A report, never a verdict: no other field moves because a
      * claim is listed here.
      */
     contestedClaimIds?: string[]
