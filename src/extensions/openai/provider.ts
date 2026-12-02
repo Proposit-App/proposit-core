@@ -282,7 +282,10 @@ export function createOpenAiResponsesProvider(
                 // A terminal `failed` envelope is a definitive failure of
                 // *this* response — surface immediately rather than burn a
                 // retry. The `error.message` is preserved for the caller.
-                throw new NonRetryableLlmError({ message })
+                throw new NonRetryableLlmError({
+                    message,
+                    tokenUsage: lastUsage,
+                })
             }
 
             // **Incomplete-envelope classification.** When
@@ -340,7 +343,10 @@ export function createOpenAiResponsesProvider(
                 })
                 const message = formatIncompleteMessage(reason)
                 if (reason === "content_filter") {
-                    throw new NonRetryableLlmError({ message })
+                    throw new NonRetryableLlmError({
+                        message,
+                        tokenUsage: lastUsage,
+                    })
                 }
                 if (
                     reason !== "max_output_tokens" &&
@@ -358,7 +364,7 @@ export function createOpenAiResponsesProvider(
                         `[proposit/openai] Unrecognized incomplete_details.reason "${reason}" — classifying as transient (retryable). If this reason is in fact deterministic, classify it explicitly in provider.ts.`
                     )
                 }
-                throw new TransientLlmError({ message })
+                throw new TransientLlmError({ message, tokenUsage: lastUsage })
             }
 
             const functionCalls = pickFunctionCalls(envelope.output)
@@ -388,9 +394,10 @@ export function createOpenAiResponsesProvider(
                     if (!handler) {
                         throw new NonRetryableLlmError({
                             message: `OpenAI requested unknown function tool "${call.name}".`,
+                            tokenUsage: lastUsage,
                         })
                     }
-                    const parsedArgs = safeParseJson(call.arguments)
+                    const parsedArgs = safeParseJson(call.arguments, lastUsage)
                     const handlerResult = await handler.handler(parsedArgs)
                     // Echo the original function_call (verbatim
                     // wire-shape) before its matching output. The
@@ -427,11 +434,12 @@ export function createOpenAiResponsesProvider(
                 throw new TransientLlmError({
                     message:
                         "OpenAI Responses API returned no assistant text content.",
+                    tokenUsage: lastUsage,
                 })
             }
             let parsed: unknown
             try {
-                parsed = safeParseJson(text)
+                parsed = safeParseJson(text, lastUsage)
             } catch (err) {
                 debugLlmFailure({
                     stageId: debugStageId,
@@ -462,6 +470,7 @@ export function createOpenAiResponsesProvider(
         throw new ToolLoopExhaustedError({
             message: `Function-tool agent loop exceeded ${maxToolRounds.toString()} rounds without a final response.`,
             rounds: maxToolRounds,
+            tokenUsage: lastUsage,
         })
     }
 

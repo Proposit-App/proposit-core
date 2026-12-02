@@ -3328,3 +3328,178 @@ describe("retrieveResponse — incompleteReason / errorMessage fields", () => {
         expect(result.incompleteReason).toBeUndefined()
     })
 })
+
+describe("createOpenAiResponsesProvider — usage on errors after a response", () => {
+    const USAGE = { input_tokens: 13, output_tokens: 6 }
+    const ONE_ROUND = { input: 13, output: 6 }
+    const TWO_ROUNDS = { input: 26, output: 12 }
+
+    // Wire-format JSON literals — snake_case mirrors the Responses API.
+    function envelope(fields: Record<string, unknown>): Response {
+        return new Response(
+            JSON.stringify({ id: "resp_usage", usage: USAGE, ...fields }),
+            { status: 200, headers: { "Content-Type": "application/json" } }
+        )
+    }
+    const message = (text: string) => ({
+        output: [
+            {
+                type: "message",
+                role: "assistant",
+                content: [{ type: "output_text", text }],
+            },
+        ],
+    })
+    const functionCall = (name: string, callArguments: string) => ({
+        output: [
+            {
+                type: "function_call",
+                call_id: "call_1",
+                name,
+                arguments: callArguments,
+            },
+        ],
+    })
+    const echoTool = {
+        kind: "function" as const,
+        name: "echo",
+        description: "Echoes the input.",
+        parameters: Type.Object({ value: Type.String() }),
+        handler: () => Promise.resolve({ ok: true }),
+    }
+
+    async function rejectionOf(
+        responses: (() => Response)[],
+        withTools = false
+    ): Promise<unknown> {
+        const fetchMock: TFetchMock = vi.fn()
+        for (const response of responses) {
+            fetchMock.mockResolvedValueOnce(response())
+        }
+        const provider = createOpenAiResponsesProvider({
+            apiKey: "sk-test",
+            stream: false,
+            fetch: asFetch(fetchMock),
+            maxToolCallRounds: 2,
+        })
+        return provider
+            .respond({
+                model: "gpt-5.4",
+                systemPrompt: "sys",
+                userMessage: "usr",
+                outputSchema: simpleSchema,
+                tools: withTools ? [echoTool] : undefined,
+            })
+            .then(
+                () => undefined,
+                (err: unknown) => err
+            )
+    }
+
+    it("on malformed answer JSON", async () => {
+        const err = await rejectionOf([() => envelope(message("not json {"))])
+        expect(err).toBeInstanceOf(SchemaValidationLlmError)
+        expect(err).toMatchObject({
+            retryReason: "transient",
+            tokenUsage: ONE_ROUND,
+        })
+    })
+
+    it("on a response with no assistant text", async () => {
+        const err = await rejectionOf([() => envelope({ output: [] })])
+        expect(err).toBeInstanceOf(TransientLlmError)
+        expect(err).toMatchObject({
+            retryReason: "transient",
+            tokenUsage: ONE_ROUND,
+        })
+    })
+
+    it("on a response cut off at the output-token limit", async () => {
+        const err = await rejectionOf([
+            () =>
+                envelope({
+                    status: "incomplete",
+                    incomplete_details: { reason: "max_output_tokens" },
+                    ...message('{"answer":"par'),
+                }),
+        ])
+        expect(err).toBeInstanceOf(TransientLlmError)
+        expect(err).toMatchObject({
+            retryReason: "transient",
+            tokenUsage: ONE_ROUND,
+        })
+    })
+
+    it("on a response withheld by the content filter", async () => {
+        const err = await rejectionOf([
+            () =>
+                envelope({
+                    status: "incomplete",
+                    incomplete_details: { reason: "content_filter" },
+                    output: [],
+                }),
+        ])
+        expect(err).toBeInstanceOf(NonRetryableLlmError)
+        expect((err as { retryReason?: unknown }).retryReason).toBeUndefined()
+        expect(err).toMatchObject({ tokenUsage: ONE_ROUND })
+    })
+
+    it("on a failed response", async () => {
+        const err = await rejectionOf([
+            () =>
+                envelope({
+                    status: "failed",
+                    error: { code: "server_error", message: "boom" },
+                    output: [],
+                }),
+        ])
+        expect(err).toBeInstanceOf(NonRetryableLlmError)
+        expect(err).toMatchObject({ tokenUsage: ONE_ROUND })
+    })
+
+    it("on malformed function-call arguments", async () => {
+        const err = await rejectionOf(
+            [() => envelope(functionCall("echo", "{not json"))],
+            true
+        )
+        expect(err).toBeInstanceOf(SchemaValidationLlmError)
+        expect(err).toMatchObject({
+            retryReason: "transient",
+            tokenUsage: ONE_ROUND,
+        })
+    })
+
+    it("on a call to an unknown function tool", async () => {
+        const err = await rejectionOf(
+            [() => envelope(functionCall("nope", '{"value":"x"}'))],
+            true
+        )
+        expect(err).toBeInstanceOf(NonRetryableLlmError)
+        expect(err).toMatchObject({ tokenUsage: ONE_ROUND })
+    })
+
+    it("summed over every round when the tool rounds run out", async () => {
+        const round = () => envelope(functionCall("echo", '{"value":"x"}'))
+        const err = await rejectionOf([round, round], true)
+        expect(err).toBeInstanceOf(ToolLoopExhaustedError)
+        expect(err).toMatchObject({ tokenUsage: TWO_ROUNDS })
+    })
+
+    it("summed over every round when a later round's answer is malformed", async () => {
+        const err = await rejectionOf(
+            [
+                () => envelope(functionCall("echo", '{"value":"x"}')),
+                () => envelope(message("not json {")),
+            ],
+            true
+        )
+        expect(err).toBeInstanceOf(SchemaValidationLlmError)
+        expect(err).toMatchObject({ tokenUsage: TWO_ROUNDS })
+    })
+
+    it("attaches nothing to an error raised before any response", async () => {
+        const err = await rejectionOf([() => buildErrorResponse(500)])
+        expect(err).toBeInstanceOf(TransientLlmError)
+        expect("tokenUsage" in (err as object)).toBe(false)
+    })
+})

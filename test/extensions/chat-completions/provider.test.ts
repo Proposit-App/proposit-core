@@ -341,6 +341,53 @@ describe("createChatCompletionsProvider — response handling", () => {
             })
         ).rejects.toBeInstanceOf(SchemaValidationLlmError)
     })
+
+    function rejectedResponse(content: string): Response {
+        return new Response(
+            JSON.stringify({
+                choices: [{ message: { content } }],
+                usage: { prompt_tokens: 11, completion_tokens: 5 },
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } }
+        )
+    }
+
+    async function rejectionOf(content: string): Promise<unknown> {
+        const provider = createChatCompletionsProvider({
+            fetch: asFetch(
+                vi.fn().mockResolvedValue(rejectedResponse(content))
+            ),
+        })
+        return provider
+            .respond({
+                model: "local-coder",
+                systemPrompt: "s",
+                userMessage: "u",
+                outputSchema: simpleSchema,
+            })
+            .then(
+                () => undefined,
+                (err: unknown) => err
+            )
+    }
+
+    it("attaches the response's usage when the content is not JSON", async () => {
+        const err = await rejectionOf("not json {{{")
+        expect(err).toBeInstanceOf(SchemaValidationLlmError)
+        expect(err).toMatchObject({
+            retryReason: "transient",
+            tokenUsage: { input: 11, output: 5 },
+        })
+    })
+
+    it("attaches the response's usage when there is no assistant content", async () => {
+        const err = await rejectionOf("")
+        expect(err).toBeInstanceOf(SchemaValidationLlmError)
+        expect(err).toMatchObject({
+            retryReason: "transient",
+            tokenUsage: { input: 11, output: 5 },
+        })
+    })
 })
 
 describe("createChatCompletionsProvider — error classification", () => {
