@@ -3510,11 +3510,6 @@ export class ArgumentEngine<
     }
 }
 
-// A copy of an argument entity holding its own copy of `respondsTo`, when it
-// has one. A `respondsTo` of `null` is left out, as an absent field: the
-// schema allows only absent, every reader tests for `undefined`, and a
-// checksum would otherwise count the present key. Any other field is shared
-// as it was.
 /**
  * Whether two reads of the argument entry hold the same fields with the same
  * values. Values are compared by identity, except `respondsTo`, which
@@ -3544,6 +3539,11 @@ function sameArgumentEntry(a: object, b: object): boolean {
     return true
 }
 
+// A copy of an argument entity holding its own copy of `respondsTo`, when it
+// has one. A `respondsTo` of `null` is left out, as an absent field: the
+// schema allows only absent, every reader tests for `undefined`, and a
+// checksum would otherwise count the present key. Any other field is shared
+// as it was.
 function withOwnRespondsTo<T extends object>(argument: T): T {
     const respondsTo = (argument as Record<string, unknown>).respondsTo as
         | TCoreArgumentReference
