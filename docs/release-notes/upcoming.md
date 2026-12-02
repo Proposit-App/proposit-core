@@ -35,7 +35,9 @@
     `includeDiagnostics: false`. Only variables that some evaluated premise uses
     count. Variables bound to one claim at different claim versions count as one
     claim. Nothing else in the result changes: it is a report, and an argument
-    with a contested claim evaluates exactly as before. If you join each claim's
+    with a contested claim evaluates exactly as before. A premise the reader
+    struck still counts for the values the reader assigned its variables,
+    though not for values it would have derived. If you join each claim's
     variable values yourself to find such claims, you can read this field
     instead.
 
@@ -104,3 +106,16 @@
     the rejected attempts yourself from `stage:llm-call` events, stop, or you
     will count them twice. The background launch-and-complete path already
     counted each completion and is unchanged.
+
+- **Usage on the `stage:llm-call` event and from `completeStage` holds only
+  usage fields.** The usage on each `stage:llm-call` event, and on
+  `completeStage`'s `stage:end` event and result, was the provider's own
+  record as given, so a field of the provider's own or a `reasoning` key
+  holding `undefined` came through. It now holds `input`, `output`, and
+  `reasoning` when there is one. A `stage:llm-call` whose response carried no
+  well-formed usage now reports `{ input: 0, output: 0 }` instead of whatever
+  the provider returned.
+- **A conversation's running total keeps reasoning tokens.** The
+  `tokenUsage` of a conversation from `createConversation` added up `input`
+  and `output` across turns and dropped `reasoning`. It now adds `reasoning`
+  too, and has the key whenever any turn reported it.

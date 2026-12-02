@@ -121,3 +121,20 @@ every edit", "getSnapshot argument entry keeps its identity when unchanged",
   test in `test/conversation/conversation.test.ts`. The existing
   `executeStage` replay test now expects the rejected first attempt's usage
   in its total (`{ input: 12, output: 23 }`).
+- `copyTokenUsage` and `sumTokenUsage` (internal, in
+  `src/lib/pipelines/stage-primitives.ts`) copy only `input`, `output` and a
+  defined `reasoning`, and add two records. `addStashedTokenUsage` uses them;
+  `llmStage`'s `stage:llm-call` event now reports the checked response usage
+  through `copyTokenUsage`, or `{ input: 0, output: 0 }` when the response
+  carried none that passed the check; `completeStage` copies the retrieved
+  usage onto its `stage:llm-call`, `stage:end` and result; and
+  `createConversation`'s running total is a `sumTokenUsage`, so it keeps
+  `reasoning`. Pinned by new tests in `test/pipelines/pipelines.test.ts`
+  (llm-call usage fields, zero usage, retrieved usage fields) and
+  `test/conversation/conversation.test.ts` (reasoning across turns, no
+  reasoning key when none was reported).
+- A comment in `populateFromGrounding` (`src/lib/grammar/populate-from.ts`)
+  no longer says the tree is replaced atomically.
+- `contestedClaimIds`'s documentation (type JSDoc, `docs/api-reference.md`,
+  the skill's evaluation doc) now says a struck premise still counts for the
+  values the reader assigned, not for values it would have derived.
