@@ -436,6 +436,12 @@ export interface TVariableManagement<
      * but is also available to callers that need to pin a claim as a
      * propositional variable without creating a full premise.
      *
+     * Creating a variable is an edit: the argument's checksums are
+     * recomputed on the next read, the reactive snapshot lists the
+     * variable, and subscribers are notified once. Finding an existing one
+     * changes nothing. No changeset is returned, so a caller that persists
+     * changesets records a created variable itself.
+     *
      * @param claimId - The ID of the claim to bind a variable to.
      * @returns The existing or newly created `TClaimBoundVariable`.
      *
@@ -920,6 +926,9 @@ export interface TArgumentLifecycle<
     subscribe(listener: () => void): () => void
     /**
      * Returns the current reactive snapshot for external store consumption.
+     * Unchanged parts keep their object identity between calls. The
+     * `argument` entry is what `getArgument` returns, checksums included,
+     * so it is a new object after any edit that changes those checksums.
      *
      * @returns The reactive snapshot.
      */
@@ -1027,6 +1036,8 @@ export interface TArgumentIdentity<
     /**
      * Replaces the argument's extra metadata record. A response's
      * `respondsTo` is kept: it is owned by the engine, not an extra.
+     * Subscribers are notified, and the reactive snapshot shows the new
+     * extras.
      *
      * @param extras - The new extras record.
      * @returns The new extras record and a changeset with the modified argument.

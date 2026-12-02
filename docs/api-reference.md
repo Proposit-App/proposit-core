@@ -54,6 +54,8 @@ Idempotent lookup-or-create for a claim-bound variable. If a claim-bound variabl
 
 Used internally by derivation premise initialization but also available to callers that need to pin a claim as a propositional variable without creating a full premise.
 
+Creating a variable is an edit like any other: the argument's checksums are recomputed on the next read, the reactive snapshot (`getSnapshot`) lists the variable, and subscribers are notified once. Finding an existing variable changes nothing and notifies no one. The method returns the variable rather than a changeset, so a caller that persists changesets records a created variable itself.
+
 Throws `CLAIM_NOT_FOUND` when `claimId` is not present in the claim library.
 
 _Since v0.11.0._
@@ -485,7 +487,7 @@ Returns the argument's extra metadata (all fields except `id`, `version`, `respo
 
 ### `setExtras(extras)` → `TCoreMutationResult<Record<string, unknown>>`
 
-Replaces all extra metadata on the argument. Structural fields (`id`, `version`, `respondsTo`, checksums) are preserved and cannot be overwritten. Throws if `extras` has a `respondsTo` key: dropping it would silently turn a response into a standard argument, and setting it would bypass every check a response is built under. Only `rebaseResponse` changes it. Returns the new extras and a changeset with the updated argument in `changes.argument`.
+Replaces all extra metadata on the argument. Structural fields (`id`, `version`, `respondsTo`, checksums) are preserved and cannot be overwritten. Throws if `extras` has a `respondsTo` key: dropping it would silently turn a response into a standard argument, and setting it would bypass every check a response is built under. Only `rebaseResponse` changes it. Returns the new extras and a changeset with the updated argument in `changes.argument`. Subscribers are notified, and the reactive snapshot shows the new extras.
 
 A key whose value is `undefined` is **dropped**, not stored. Clearing a field
 therefore restores the exact shape — and the exact checksum — the entity had
@@ -508,6 +510,8 @@ Registers a listener that is called synchronously after every mutation (includin
 ### `getSnapshot()` → `TReactiveSnapshot`
 
 Returns a `TReactiveSnapshot` with structurally-shared sub-objects. Unchanged slices keep the same object reference between calls, enabling fine-grained React selectors via `useSyncExternalStore`. The snapshot is lazily rebuilt only when dirty regions exist.
+
+The `argument` entry is what `getArgument()` returns, checksums included. Those checksums cover every premise, variable and the conclusion role, so the entry is a new object after nearly every edit to the argument's content; it keeps its identity only while every one of its fields is unchanged.
 
 ---
 

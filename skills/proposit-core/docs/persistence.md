@@ -104,7 +104,7 @@ Checksums let an application detect what changed without comparing whole objects
 
 ## Reacting to changes
 
-`ArgumentEngine` works with React's `useSyncExternalStore` without extra code. `subscribe(listener)` returns an unsubscribe function. `getSnapshot()` returns a read-only view whose unchanged parts keep the same object identity between calls, so a component can select one premise or expression and re-render only when it changes.
+`ArgumentEngine` works with React's `useSyncExternalStore` without extra code. `subscribe(listener)` returns an unsubscribe function. `getSnapshot()` returns a read-only view whose unchanged parts keep the same object identity between calls, so a component can select one premise or expression and re-render only when it changes. The view's `argument` carries the argument's current checksums, which cover all its premises and variables, so it is a new object after nearly every edit.
 
 ```typescript
 const unsubscribe = engine.subscribe(() => {
