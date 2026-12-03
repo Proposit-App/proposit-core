@@ -20,6 +20,8 @@ The decisions this spec follows are the maintainer's, all of 2026-12-02. They ar
 - **I. All of this stays in one item.**
 - **J. The version is decided later.** The release notes say that stored result fields change.
 
+The maintainer confirmed this spec's four proposals on 2026-12-02, after seeing the case table below: keep the third conflict kind `acceptedPremiseFalse`; put `D-8` at the Derivable tier; have `D-8` cover the conclusion premise too; and report a compound antecedent as one `antecedentUnresolved` entry naming the whole left side.
+
 ### What accepting and rejecting mean
 
 These are the maintainer's definitions, and everything above follows from them.
@@ -192,7 +194,7 @@ type TCoreAcceptanceConflict =
    The consequent's value here is whatever it holds after the closure, set by the reader or by another inference. A contested consequent or antecedent is not reported here; it is already in `contestedVariableIds`.
 3. **`acceptedPremiseFalse`** (proposed in answer to "is anything else needed"). The premise's root value is `false` and no `assignmentContradicted` entry exists for it. Examples: row 4, `(¬C) ∧ Q` accepted, `C` true, and row 10c, `P ∨ Q` accepted, `P` and `Q` false.
 
-**Is anything else needed for "an accepted premise evaluates false under the reader's own values"?** Yes, the third kind. For an `implies` or `iff` premise whose consequent passes `D-8`, a false value can only come from the reader's value on the consequent, which is `assignmentContradicted` already: if the consequent were unknown, the step would fill it to agree, and if another step had filled it the other way it would be contested, not false. But a premise that does not infer — an `and`, `or`, `xor` or `not` root, or a conditional whose consequent fails `D-8` — can still be made false by the reader's values, and the maintainer's own first example, accepting `(¬C) ∧ Q` while holding `C` true, is exactly that. Without the third kind, that conflict appears only in `rootValue`. **This is the one point in this spec the maintainer has not answered;** dropping the third kind removes it from the field and from criterion 4, and nothing else changes.
+**Is anything else needed for "an accepted premise evaluates false under the reader's own values"?** Yes, the third kind. For an `implies` or `iff` premise whose consequent passes `D-8`, a false value can only come from the reader's value on the consequent, which is `assignmentContradicted` already: if the consequent were unknown, the step would fill it to agree, and if another step had filled it the other way it would be contested, not false. But a premise that does not infer — an `and`, `or`, `xor` or `not` root, or a conditional whose consequent fails `D-8` — can still be made false by the reader's values, and the maintainer's own first example, accepting `(¬C) ∧ Q` while holding `C` true, is exactly that. Without the third kind, that conflict appears only in `rootValue`. The maintainer confirmed the third kind on 2026-12-02.
 
 **Order.** Entries are sorted by `premiseId`, then `kind`, then `expressionId`, so the field is stable across runs.
 
