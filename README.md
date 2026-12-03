@@ -914,17 +914,17 @@ In v1.0 there is no `ManagedDerivationPremiseEngine` subclass — derivation-pre
 
 ### Premises — Evaluable / Derivable violations (returned by `validate`)
 
-| Invalid construction                                                                                             | Rule code | Tier      |
-| ---------------------------------------------------------------------------------------------------------------- | --------- | --------- |
-| Derivation premise expression tree lacks the consequent variable                                                 | `E-5`     | Evaluable |
-| Normal claim has more than one paired derivation premise                                                         | `E-6`     | Evaluable |
-| Derivation premise's populated form is not `IMPLIES(c, Q)` or `IMPLIES(OR, Q)`                                   | `D-1`     | Derivable |
-| Derivation premise antecedent has a single citation not wrapped as `IMPLIES(c, Q)`                               | `D-2`     | Derivable |
-| Derivation premise antecedent mixes axiom-bound and citation-bound variables                                     | `D-3`     | Derivable |
-| Variable bound to an axiomatic claim appears outside a derivation premise's antecedent                           | `D-4`     | Derivable |
-| Variable bound to a citation claim appears outside a derivation premise's antecedent                             | `D-5`     | Derivable |
-| Derivation premise has `role: "conclusion"`                                                                      | `D-6`     | Derivable |
-| `implies` premise whose consequent, or `iff` premise neither of whose sides, is a variable or a negated variable | `D-8`     | Derivable |
+| Invalid construction                                                                                           | Rule code | Tier      |
+| -------------------------------------------------------------------------------------------------------------- | --------- | --------- |
+| Derivation premise expression tree lacks the consequent variable                                               | `E-5`     | Evaluable |
+| Normal claim has more than one paired derivation premise                                                       | `E-6`     | Evaluable |
+| Derivation premise's populated form is not `IMPLIES(c, Q)` or `IMPLIES(OR, Q)`                                 | `D-1`     | Derivable |
+| Derivation premise antecedent has a single citation not wrapped as `IMPLIES(c, Q)`                             | `D-2`     | Derivable |
+| Derivation premise antecedent mixes axiom-bound and citation-bound variables                                   | `D-3`     | Derivable |
+| Variable bound to an axiomatic claim appears outside a derivation premise's antecedent                         | `D-4`     | Derivable |
+| Variable bound to a citation claim appears outside a derivation premise's antecedent                           | `D-5`     | Derivable |
+| Derivation premise has `role: "conclusion"`                                                                    | `D-6`     | Derivable |
+| `implies` premise whose consequent is not a variable or a negated variable, or `iff` premise with no such side | `D-8`     | Derivable |
 
 Naked-Q (a derivation premise whose tree is a single variable bound to `derivedClaimId`) is a **valid Derivable state** in v1.0 — it represents "no support given yet" and is not flagged by `validate('derivable')`. `evaluate()` and `checkValidity()` **skip** naked-Q derivation premises (they neither assert their consequent nor support its derivation); this replaces the pre-1.0 `DERIVATION_STRUCTURE_INVALID_AT_EVALUATION` throw. Server-side publish-time pruning deletes naked-Q derivation premises before storage, so post-publish arguments never carry them.
 

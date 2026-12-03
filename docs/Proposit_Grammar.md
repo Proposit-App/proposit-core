@@ -615,9 +615,9 @@ least one operand does. Evaluation infers only into a side that qualifies (a
 negated one receives the opposite value): left to right for an accepted
 `implies`, and into either side for an accepted `iff`. A premise with no such
 side infers nothing when accepted, so it cannot do what an inference is for.
-The other side may be compound. The violation names the second operand. The conclusion premise is checked like any other. Derivation
-premises are skipped, because D-1 already requires their consequent to be a
-bare variable. `A → ¬¬B` is also reported by P-2; both reports are correct,
+The other side may be compound. The violation names the second operand. The
+conclusion premise is checked like any other. Derivation premises are skipped,
+because D-1 already requires their consequent to be a bare variable. `A → ¬¬B` is also reported by P-2; both reports are correct,
 for different reasons.
 
 - **Invalid:** `A → (B ∧ C)`; `(A ∧ D) ↔ (B ∨ C)`; `A → ¬¬B`; `A → ¬(B ∧ C)`.

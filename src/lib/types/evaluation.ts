@@ -468,8 +468,9 @@ export type TCoreAcceptanceConflict =
           /**
            * The premise's accepted `implies` or `iff` would infer a value
            * for a variable that disagrees with the value the variable was
-           * assigned. The assigned value stands. When both sides of an `iff`
-           * were assigned and disagree, the entry is about the right side.
+           * assigned. The assigned value stands. When an `iff` could write
+           * into either side and both were assigned and disagree, the entry
+           * is about the right side.
            */
           kind: "assignmentContradicted"
           premiseId: string
@@ -509,10 +510,10 @@ export type TCoreAcceptanceConflict =
     | {
           /**
            * The premise's accepted `implies` or `iff` infers nothing, because
-           * it has no side it may write into (grammar rule `D-8`): an
-           * `implies` whose right side, or an `iff` neither of whose sides,
-           * is a variable or a negated variable. Reported when the premise is not `false`; never for
-           * a derivation premise.
+           * it has no side it may write into (grammar rule `D-8`): the right
+           * side of the `implies`, or both sides of the `iff`, are something
+           * other than a variable or a negated variable. Reported when the
+           * premise is not `false`; never for a derivation premise.
            */
           kind: "acceptedPremiseInert"
           premiseId: string
@@ -583,11 +584,12 @@ export interface TCoreVariableProvenance {
     /**
      * Every accepted step that contributed a truth component to a contested
      * value, once each and in a stable order, with what it gave. A step that
-     * only hands a component back is left out. Present iff `origin === "contested"`. Only a
-     * variable the reader left unknown can be contested, so both components
-     * come from steps, except that a variable bound to a premise of the same
-     * argument may take one from its premise. `derivedBy` is absent for a contested value:
-     * naming one producing step is a lie once two steps disagree.
+     * only hands a component back is left out. Present iff
+     * `origin === "contested"`. Only a variable the reader left unknown can be
+     * contested, so both components come from steps, except that a variable
+     * bound to a premise of the same argument may take one from its premise.
+     * `derivedBy` is absent for a contested value: naming one producing step
+     * is a lie once two steps disagree.
      */
     contestedBy?: TCoreContestingStep[]
 }
