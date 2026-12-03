@@ -286,6 +286,56 @@ describe("ArgumentEngine rollback keeps premise objects", () => {
             engine.rollback(snap)
             expectSameAsFresh(engine, snap, lib)
         })
+
+        it("using the snapshot's id generator where it carries one", () => {
+            const lib = aLib()
+            let n = 0
+            const snapshotIds = () => `snap-${++n}`
+            const source = new ArgumentEngine(ARG, lib, {
+                behavior: "permissive",
+                generateId: snapshotIds,
+            })
+            source.addVariable(makeVar("v1", "P"))
+            source.createPremiseWithId("p1")
+            const snap = source.snapshot()
+            const engine = new ArgumentEngine(ARG, lib, {
+                behavior: "permissive",
+            })
+
+            engine.rollback(snap)
+
+            const restored = engine.snapshot()
+            expect(restored.variables.config?.generateId).toBe(snapshotIds)
+            expect(restored.premises[0].config?.generateId).toBe(snapshotIds)
+            expect(restored.variables).toEqual(snap.variables)
+        })
+
+        it("using the engine's id generator for a snapshot without one", () => {
+            const lib = aLib()
+            const engineIds = () => "engine-id"
+            const source = new ArgumentEngine(ARG, lib, {
+                behavior: "permissive",
+            })
+            source.addVariable(makeVar("v1", "P"))
+            source.createPremiseWithId("p1")
+            const snap = JSON.parse(
+                JSON.stringify(source.snapshot())
+            ) as TArgumentEngineSnapshot
+            const engine = new ArgumentEngine(ARG, lib, {
+                behavior: "permissive",
+                generateId: engineIds,
+            })
+            const { result: held } = engine.createPremiseWithId("p1")
+
+            engine.rollback(snap)
+
+            const restored = engine.snapshot()
+            expect(restored.variables.config?.generateId).toBe(engineIds)
+            expect(engine.getPremise("p1")).toBe(held)
+            expect(
+                (held as unknown as { generateId: () => string }).generateId
+            ).toBe(engineIds)
+        })
     })
 
     it("a premise the rollback removes is detached", () => {
