@@ -137,6 +137,16 @@ All TypeScript follows the `brain-style` skill (TypeScript sub-skill). Test titl
 
     Done when spec criterion 13 holds, criteria 1-12 still hold, and `pnpm run check` and the smoke test pass.
 
+11. **Take nothing from a rejected premise through a variable bound to it** (decision O, added 2026-12-03).
+
+    - Tests first, in `test/evaluation/conditional-inference.test.ts`: the rejected-premise part of spec criterion 13.
+    - `src/lib/core/evaluation/propagation.ts`: a variable bound to a premise in `excludedPremiseIds` reads nothing from it.
+    - `src/lib/core/evaluation/argument-evaluation.ts`: pass only the struck premises there. Suppression passes no operator decisions instead of excluding every premise.
+    - The satisfiability check does not change; the spec records the open question about it.
+    - Documentation Sync again, including the release-notes line that says rejecting a step is unchanged.
+
+    Done when spec criterion 13 holds, criteria 1-12 still hold, and `pnpm run check` and the smoke test pass.
+
 ## Traceability
 
 | Spec criterion | Steps |
@@ -152,7 +162,7 @@ All TypeScript follows the `brain-style` skill (TypeScript sub-skill). Test titl
 | 10 (carrying) | 3, 6 |
 | 11 | 5, 8 |
 | 12 | 7 |
-| 13 (premise-bound variables) | 10 |
+| 13 (premise-bound variables) | 10, 11 |
 
 ## Verification
 
