@@ -22,6 +22,12 @@ The decisions this spec follows are the maintainer's, all of 2026-12-02. They ar
 
 The maintainer confirmed this spec's four proposals on 2026-12-02, after seeing the case table below: keep the third conflict kind `acceptedPremiseFalse`; put `D-8` at the Derivable tier; have `D-8` cover the conclusion premise too; and report a compound antecedent as one `antecedentUnresolved` entry naming the whole left side.
 
+On 2026-12-03, after the first consumer's review, the maintainer decided three more things. They replace the earlier layout, which put three kinds in one list:
+
+- **K.** A premise left unknown because inference will not run backward is not a conflict. It leaves `acceptanceConflicts` and gets its own always-present field, `unresolvedAcceptances`, whose entries name every variable of the left side.
+- **L.** An accepted `implies` or `iff` whose right side fails `D-8` infers nothing, and the result says so: a new kind, `acceptedPremiseInert`.
+- **M.** Every successful result carries `evaluationRulesVersion`, an integer raised whenever inference or evaluation rules change, also exported as a constant.
+
 ### What accepting and rejecting mean
 
 These are the maintainer's definitions, and everything above follows from them.
@@ -36,7 +42,7 @@ None in the capabilities ledger: this project records no capabilities, and `capa
 Several things change publicly:
 
 - what `evaluate`, `evaluateArgument`, `propagateOperatorConstraints` and `closeUnderAcceptedOperators` derive, and when a value comes out `CONTESTED`;
-- **a new result field**, `acceptanceConflicts`, and its entry type `TCoreAcceptanceConflict`: a **public API addition**;
+- **new result fields** `acceptanceConflicts` (`TCoreAcceptanceConflict`), `unresolvedAcceptances` (`TCoreUnresolvedAcceptance`) and `evaluationRulesVersion`, the constant `EVALUATION_RULES_VERSION`, and the evaluation option `defaultVariableIds`: **public API additions**;
 - **a new grammar rule code**, `D-8`: an addition to the `TGrammarRuleCode` wire format. A new code is additive, but a consumer that switches over every code exhaustively will need a case for it.
 
 ## Problem
@@ -140,67 +146,60 @@ Premise evaluation (`src/lib/core/premise/evaluation.ts`) and the satisfiability
 - **`contestedClaimIds`** still joins per claim. Two variables of one claim can still settle opposite ways, one by the reader and one by inference, or both by the reader; that still lists the claim.
 - **`docs/api-reference.md:402`** is reworded: `contestedVariableIds` records conflicts between inferences; conflicts between the reader and an accepted premise are in `acceptanceConflicts`.
 
-### The new conflict field (decision D)
+### The conflict and unresolved fields (decisions D, K and L)
 
-**Name:** `acceptanceConflicts`, on `TCoreArgumentEvaluationResult`, next to the contested lists. Always present when `ok` (an empty array when there is nothing to report), never gated on `includeDiagnostics` or `includeExpressionValues`.
+Two fields on `TCoreArgumentEvaluationResult`, both always present when `ok` (an empty array when there is nothing to report), never gated on `includeDiagnostics` or `includeExpressionValues`:
 
-**Which premises it looks at:** every premise that is not struck and whose **root** expression's decision is `"accepted"`. That includes the conclusion premise and derivation premises. A premise whose root is undecided is not looked at, even if a nested operator in it is accepted: only a root `implies`/`iff` infers, and the conflict this field reports is with the premise as the reader accepted it. All values are read after the closure, from the propagated assignment, so the reader's values are final and so is every inferred value. (Corrected at implement round 2: they are read through the resolver premise evaluation uses, so a premise-bound variable takes its premise's value and every entry agrees with the premise's `rootValue`.)
+- `acceptanceConflicts: TCoreAcceptanceConflict[]`, sorted by `premiseId`, then `kind`, then `expressionId`;
+- `unresolvedAcceptances: TCoreUnresolvedAcceptance[]`, sorted by `premiseId`, then `expressionId`.
 
-**Entry shape** (a union discriminated by `kind`; every entry has `kind`, `premiseId` and `expressionId`):
+**Which premises they look at:** every premise that is not struck and whose **root** expression's decision is `"accepted"`, the conclusion premise and derivation premises included. A premise whose root is undecided is not looked at, even if a nested operator in it is accepted. Values are read after the closure, through the resolver premise evaluation uses, so a premise-bound variable takes its premise's value. Both are computed under suppression too.
+
+**At most one entry per premise across both fields.**
 
 ```ts
 type TCoreAcceptanceConflict =
     | {
-          /** An inference disagrees with a value the reader assigned. */
           kind: "assignmentContradicted"
           premiseId: string
-          /** The premise's root `implies` or `iff`. */
-          expressionId: string
-          /** The consequent's variable, which the reader assigned. */
-          variableId: string
+          expressionId: string // the root
+          variableId: string // the consequent's variable
           assignedValue: boolean
-          /** What the step would have written into the variable. */
+          assignedBy: "reader" | "axiom" | "default"
           inferredValue: TCoreQuadrivalentValue
+          fromVariableIds: string[] // as on TCoreDerivationStep
       }
     | {
-          /** The premise needs its antecedent to take a value it does not infer. */
-          kind: "antecedentUnresolved"
-          premiseId: string
-          /** The antecedent: the root's left operand. */
-          expressionId: string
-          /** Present when the antecedent is a single variable (through formula nodes). */
-          variableId?: string
-          /** The value the antecedent expression needs for the premise to hold. */
-          neededValue: boolean
-      }
-    | {
-          /** An accepted premise evaluates false and neither entry above explains it. */
           kind: "acceptedPremiseFalse"
           premiseId: string
-          /** The premise's root. */
-          expressionId: string
+          expressionId: string // the root
       }
+    | {
+          kind: "acceptedPremiseInert"
+          premiseId: string
+          expressionId: string // the right side
+      }
+
+interface TCoreUnresolvedAcceptance {
+    premiseId: string
+    expressionId: string // the whole left side
+    variableIds: string[] // every variable in it, once each, in reading order
+    neededValue: boolean // what the left side as a whole needs
+}
 ```
 
-**When each kind is reported.**
+Checked in this order, for each premise:
 
-1. **`assignmentContradicted`** (the maintainer's first kind). The root is `implies` or `iff`, the consequent passes `D-8`, the forward step's trigger fires, and the consequent's variable is in the reader set with a value the step's write would disagree with (the written value, after the negation flip, has a truth component opposite to the reader's value). Example: row 9, `A → B` accepted, `A` true, `B` false: `{ variableId: B, assignedValue: false, inferredValue: true }`.
-2. **`antecedentUnresolved`** (the maintainer's second kind). The premise's value is unknown only because inference will not run backward:
-    - `implies`: the consequent's value is `false` and the antecedent's value is unknown. The antecedent needs `false`. Row 19.
-    - `iff`: the consequent's value is `true` or `false` and the antecedent's value is unknown. The antecedent needs the consequent's value. Row 18.
+1. **Right side fails `D-8`** (root `implies` or `iff`): `acceptedPremiseFalse` when the premise's value is `false`, otherwise `acceptedPremiseInert`. Never an `unresolvedAcceptances` entry. A derivation premise never reports inert; `D-1` covers it.
+2. **`assignmentContradicted`:** the forward step fires, and the consequent's variable holds an assigned value that the written value (after the negation flip) disagrees with. Row 9. A value assigned to a variable bound to a premise of the same argument does not count: evaluation ignores it and reads the premise.
+3. **`unresolvedAcceptances`:** the antecedent is unknown, and the premise needs it to take a value: `false` for an `implies` whose consequent is `false`; the consequent's value for an `iff` whose consequent is `true` or `false`. Rows 18 to 20. `variableIds` lists the variables in the left side and does not claim that each needs a value. A contested side is not reported here.
+4. **`acceptedPremiseFalse`:** the premise's value is `false` and nothing above explains it. Rows 4 and 10c. An `and`, `or`, `xor` or `not` root is never inert: it only restricts values.
 
-   **Compound antecedent:** the entry names the antecedent expression and the value it needs, and gives `variableId` only when the antecedent is a single variable. For `(A ∧ C) → B` with `B` false, the entry names the `and` expression and `neededValue: false` (row 20). This keeps the rule to one entry per premise, never guesses which part of a compound antecedent should change, and lets a consumer point at the whole left side. A negated-variable antecedent (`¬A → B`) is treated as compound: the entry names the `not` expression and the value it needs.
+**`assignedBy`.** `"axiom"` when the variable is in `forcedTrueVariableIds` (the set that already says who cannot be credited); `"default"` when it is in the new option `defaultVariableIds`, which `evaluateWithDefaults` fills with the defaults no override replaced; otherwise `"reader"`. Attribution never reads `defaultVariableIds`, so what counts as the reader's assertion does not change. A caller that passes `deriveDefaultAssignment()` to `evaluate` itself must supply `defaultVariableIds`, or those values read as the reader's.
 
-   The consequent's value here is whatever it holds after the closure, set by the reader or by another inference. A contested consequent or antecedent is not reported here; it is already in `contestedVariableIds`.
-3. **`acceptedPremiseFalse`** (proposed in answer to "is anything else needed"). The premise's root value is `false` and no `assignmentContradicted` entry exists for it. Examples: row 4, `(¬C) ∧ Q` accepted, `C` true, and row 10c, `P ∨ Q` accepted, `P` and `Q` false.
+### The rules version (decision M)
 
-**Is anything else needed for "an accepted premise evaluates false under the reader's own values"?** Yes, the third kind. For an `implies` or `iff` premise whose consequent passes `D-8`, a false value can only come from the reader's value on the consequent, which is `assignmentContradicted` already: if the consequent were unknown, the step would fill it to agree, and if another step had filled it the other way it would be contested, not false. But a premise that does not infer — an `and`, `or`, `xor` or `not` root, or a conditional whose consequent fails `D-8` — can still be made false by the reader's values, and the maintainer's own first example, accepting `(¬C) ∧ Q` while holding `C` true, is exactly that. Without the third kind, that conflict appears only in `rootValue`. The maintainer confirmed the third kind on 2026-12-02.
-
-**Order.** Entries are sorted by `premiseId`, then `kind`, then `expressionId`, so the field is stable across runs.
-
-**Suppression.** The field is computed whether or not derivation is suppressed (an unsatisfiable premise set). It reports the reader's values against the accepted relationships, which still holds when nothing is inferred; under suppression, `assignmentContradicted` still compares against the value the step would have written.
-
-**Public API.** One new exported type and one new field, recorded with `pnpm run api-surface:update`.
+`EVALUATION_RULES_VERSION` is exported and starts at 1; every `ok` result carries it as `evaluationRulesVersion`. It is raised whenever the same argument and input can evaluate to a different result.
 
 ### The new grammar rule (decision E)
 
@@ -233,7 +232,7 @@ Nothing else in `evaluateArgument` changes.
 
 ### Cases
 
-Arguments are built with `buildArgument`; every premise is accepted as a whole premise (every operator but `not`) unless the row says otherwise. Each result is four values, in this order: `conclusionTrue` / `assertedByReader` (T or F) / `reachedWithoutAssertion` (T or F) / `contestedVariableIds` by name. The last column is the proposed `acceptanceConflicts`, and any `D-8` report.
+Arguments are built with `buildArgument`; every premise is accepted as a whole premise (every operator but `not`) unless the row says otherwise. Each result is four values, in this order: `conclusionTrue` / `assertedByReader` (T or F) / `reachedWithoutAssertion` (T or F) / `contestedVariableIds` by name. The last column is the proposed `acceptanceConflicts`, any `unresolvedAcceptances` entry ("unresolved"), and any `D-8` report.
 
 | # | Input | Today | Proposed | Conflicts and `D-8` |
 | --- | --- | --- | --- | --- |
@@ -241,8 +240,8 @@ Arguments are built with `buildArgument`; every premise is accepted as a whole p
 | 2 | conclusion `¬C`, its `not` accepted per operator (a `not` is never offered, but `evaluate` takes it); nothing given | `true` / F / T / [] | `null` / F / F / [] | none |
 | 3 | conclusion `Q`; premise `Q ∧ R`; nothing given | `true` / F / T / [] | `null` / F / F / [] | none |
 | 4 | conclusion `Q`; premise `(¬C) ∧ Q`; reader `C` true | `true` / F / T / [] (`Q` forced true) | `null` / F / F / [] | `acceptedPremiseFalse` on the premise |
-| 5 | conclusion `C`; premise `A → (B ∧ C)`; nothing given | `true` / F / T / [] (`B`, `C` forced by the nested `and`) | `null` / F / F / [] | none; `D-8` on `B ∧ C` |
-| 6 | **compound consequent:** as 5, reader `A` true | `true` / F / T / [] (by the nested `and`) | `null` / F / F / [] (the premise infers nothing) | none (the premise is unknown); `D-8` on `B ∧ C` |
+| 5 | conclusion `C`; premise `A → (B ∧ C)`; nothing given | `true` / F / T / [] (`B`, `C` forced by the nested `and`) | `null` / F / F / [] | `acceptedPremiseInert` on `B ∧ C`; `D-8` on `B ∧ C` |
+| 6 | **compound consequent:** as 5, reader `A` true | `true` / F / T / [] (by the nested `and`) | `null` / F / F / [] (the premise infers nothing) | `acceptedPremiseInert` on `B ∧ C`; `D-8` on `B ∧ C` |
 | 7 | conclusion `Q`; premise `P → Q`; reader `P` true | `true` / F / T / [] | unchanged | none |
 | 8 | conclusion `Q`; premise `Q ∧ R`, **rejected**; nothing given | `null` / F / F / [] (struck) | unchanged | none (struck) |
 | 9 | **assigned value contradicted:** conclusion `B`; premise `A → B`; reader `A` true, `B` false | `CONTESTED` / T / T / [A, B] | `false` / T / T / []; the premise's `rootValue` is `false` | `assignmentContradicted`: `B`, assigned `false`, inferred `true` |
@@ -256,9 +255,9 @@ Arguments are built with `buildArgument`; every premise is accepted as a whole p
 | 15 | conclusion `C`; premise `(A ∧ B) → C`; nothing given | `true` / F / T / [] (`A`, `B` forced by the nested `and`, then `C`) | `null` / F / F / [] | none |
 | 16 | conclusion `C`; premises `A → C`, `A → ¬C`; reader `A` true (the example in `skills/proposit-core/docs/evaluation.md:73-87`) | `true` / F / T / [A] | `CONTESTED` / F / F / [C] | none (the conflict is between two inferences, and is in `contestedVariableIds`) |
 | 17 | **`iff` forward:** conclusion `B`; premise `A ↔ B`; reader `A` true | `true` / F / T / [] | unchanged. With `A` false: `false` / F / F / [] today and after | none |
-| 18 | **`iff` with `B` set, `A` unknown:** conclusion `A`; premise `A ↔ B`; reader `B` true | `true` / F / T / [] (`A` derived right to left) | `null` / F / F / [] | `antecedentUnresolved`: the `A` expression, variable `A`, needed `true` |
-| 19 | **`implies` with `B` false, `A` unknown:** conclusion `A`; premise `A → B`; reader `B` false | `false` / F / F / [] (`A` derived by modus tollens) | `null` / F / F / [] | `antecedentUnresolved`: the `A` expression, variable `A`, needed `false` |
-| 20 | conclusion `B`; premise `(A ∧ C) → B`; reader `B` false | `CONTESTED` / T / T / [B] (`A`, `C` forced by the nested `and`, then `B`) | `false` / T / F / [] | `antecedentUnresolved`: the `A ∧ C` expression, no variable, needed `false` |
+| 18 | **`iff` with `B` set, `A` unknown:** conclusion `A`; premise `A ↔ B`; reader `B` true | `true` / F / T / [] (`A` derived right to left) | `null` / F / F / [] | unresolved: the `A` expression, variables [`A`], needed `true` |
+| 19 | **`implies` with `B` false, `A` unknown:** conclusion `A`; premise `A → B`; reader `B` false | `false` / F / F / [] (`A` derived by modus tollens) | `null` / F / F / [] | unresolved: the `A` expression, variables [`A`], needed `false` |
+| 20 | conclusion `B`; premise `(A ∧ C) → B`; reader `B` false | `CONTESTED` / T / T / [B] (`A`, `C` forced by the nested `and`, then `B`) | `false` / T / F / [] | unresolved: the `A ∧ C` expression, variables [`A`, `C`], needed `false` |
 
 **Notes on the rows:**
 
@@ -271,17 +270,17 @@ Arguments are built with `buildArgument`; every premise is accepted as a whole p
 
 All cases are built with `buildArgument` from `test/evaluation/fixtures.ts`, with whole-premise decisions from `canonicalizeOperatorAssignments`, and evaluated with `engine.evaluate` at default options.
 
-1. **Case rows.** Every row 1-20 gives the "Proposed" values for `conclusionTrue`, `conclusionAttribution` and `contestedVariableIds`, and exactly the listed `acceptanceConflicts` entries (all fields). Rows 5 and 6 report one `D-8` violation from `validate("derivable")`, naming the consequent; every other row reports none.
+1. **Case rows.** Every row 1-20 gives the "Proposed" values for `conclusionTrue`, `conclusionAttribution` and `contestedVariableIds`, and exactly the listed `acceptanceConflicts` and `unresolvedAcceptances` entries (all fields). Rows 5 and 6 report one `D-8` violation from `validate("derivable")`, naming the consequent; every other row reports none.
 2. **Non-conditional acceptances derive nothing.** `and`, `or`, `xor` and `not`, each at a root, nested under an `implies` antecedent, and nested under another `and`, each with an input that would trigger the old rule: with the acceptance, `propagatedVariableValues` equals the result without it, and no provenance step names the operator.
 3. **Forward only.** `A → B` with `B` false, and `A ↔ B` with `B` set, derive nothing for `A`. `A ↔ B` with `A` true and with `A` false gives `B` the same value, and `A ↔ ¬B` gives `B` the opposite.
 4. **Reader values are never changed.** In rows 4, 9, 10c, 14, 19 and 20, every variable the reader assigned has exactly the reader's value in `propagatedVariableValues`, origin `asserted`, and is never in `contestedVariableIds`. An explicit `null` from the reader is filled by inference (`P → Q` accepted, `P` true, `Q: null` gives `Q` true, origin `derived`).
-5. **`acceptanceConflicts`.** Present (possibly empty) on every `ok` result, including with `includeDiagnostics` and `includeExpressionValues` both false. Never lists a struck premise, or a premise whose root is undecided while a nested operator is accepted. Sorted as the Design says. Under suppression (row 12's premises with `A → B` added, accepted, reader `A` true and `B` false) it still lists the `assignmentContradicted` entry.
+5. **`acceptanceConflicts` and `unresolvedAcceptances`.** Both present (possibly empty), with `evaluationRulesVersion` equal to the exported constant, on every `ok` result, including with `includeDiagnostics` and `includeExpressionValues` both false. Never lists a struck premise, or a premise whose root is undecided while a nested operator is accepted. Sorted as the Design says. Under suppression (row 12's premises with `A → B` added, accepted, reader `A` true and `B` false) it still lists the `assignmentContradicted` entry. At most one entry per premise across both. `assignedBy` is right for a reader's value, an axiom and an untouched default, and attribution is the same with and without `defaultVariableIds`.
 6. **`D-8`.** Each Invalid example in the Design gives one `D-8` violation; each Valid example gives none; a populated derivation premise and a naked-Q derivation premise give none; `validate("evaluable")` never includes `D-8`; adding a compound consequent through the engine does not throw.
 7. **Order independence.** For each input in criteria 3 and 4 and row 16, 300 fresh builds (random ids change the order premises sort in), plus the premises added in reverse, give one result, conflicts included. This is the method of `test/evaluation/confluence.test.ts:60-140`.
 8. **`canDerive`.** With only an `and` accepted and `Q` true, `claimAttribution` is `undefined`. With `P → Q` also accepted, it is present.
 9. **Rejection unchanged.** Rows 8, 12 and 13 hold. `test/evaluation/striking.test.ts` and `test/evaluation/conclusion-step.test.ts` pass without modification.
 10. **Carrying unchanged.** `carryAnswers` gives the same output. `test/core/response-carry.test.ts` passes, with one exception: the `mergeCarriedInput` test "a carried value the argument's accepted steps contradict comes out contested" asserts an evaluation result, not carrying output, and is changed to expect the carried value to stand and an `assignmentContradicted` entry.
-11. **Whole repository.** `pnpm run check` passes. The API surface changes only by `acceptanceConflicts`, `TCoreAcceptanceConflict` and the `D-8` literal, recorded with `pnpm run api-surface:update`.
+11. **Whole repository.** `pnpm run check` passes. The API surface changes only by the fields, types, constant and option listed under Capability changes, and the `D-8` literal, recorded with `pnpm run api-surface:update`.
 12. **Documentation.** After the change, `AGENTS.md`, `README.md`, `docs/api-reference.md`, `docs/Proposit_Grammar.md`, `src/` and `skills/` contain no claim that an accepted `and`, `not`, `or` or `xor` forces a value, that inference runs backward (modus tollens, right-to-left `iff`), or that an inference can contest or change a value the reader assigned. Search for "accepted `and`", "accepted `not`", "accepted `A ∨ B`", "accept `¬A`", "forces its children", "contrapositive", "modus tollens", "backward", "reader's own" and "contested", and read each hit.
 
 ## Risks

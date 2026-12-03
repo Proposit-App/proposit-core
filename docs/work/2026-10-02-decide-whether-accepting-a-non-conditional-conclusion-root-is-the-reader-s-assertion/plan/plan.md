@@ -118,6 +118,16 @@ All TypeScript follows the `brain-style` skill (TypeScript sub-skill). Test titl
    - `bash scripts/smoke-test.sh` passes after the build;
    - `test/cli/examples.test.ts` passes. It evaluates the example arguments, so if an expected value there moves, check it against the spec before updating it, and list it in the release notes.
 
+9. **Split the unresolved entries out, report inert premises, and version the rules** (decisions K-M, added 2026-12-03; where earlier steps describe `antecedentUnresolved`, this step replaces them).
+
+   - Tests first, in `test/evaluation/conditional-inference.test.ts` and the suites that pin conflict entries.
+   - `src/lib/types/evaluation.ts`: the types, fields, constant and the `defaultVariableIds` option.
+   - `src/lib/core/evaluation/argument-evaluation.ts`: one pass returns both lists.
+   - `src/lib/core/argument-engine.ts`: `evaluateWithDefaults` passes `defaultVariableIds`.
+   - Documentation Sync again, with the release-note points the first consumer's review asked for, and an `AGENTS.md` invariant saying when the rules version is raised.
+
+   Done when spec criteria 1, 5 and 11 hold, and `pnpm run check` and the smoke test pass.
+
 ## Traceability
 
 | Spec criterion | Steps |
@@ -125,7 +135,7 @@ All TypeScript follows the `brain-style` skill (TypeScript sub-skill). Test titl
 | 1 (case rows) | 1, 2, 4, 5 |
 | 2, 3 (non-conditionals derive nothing; forward only) | 1, 2 |
 | 4 (reader values fixed) | 1, 2, 3 |
-| 5 (`acceptanceConflicts`) | 1, 5 |
+| 5 (`acceptanceConflicts`, `unresolvedAcceptances`) | 1, 5, 9 |
 | 6 (`D-8`) | 1, 4 |
 | 7 (order independence) | 1, 2 |
 | 8 (`canDerive`) | 1, 6 |
