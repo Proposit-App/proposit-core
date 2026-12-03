@@ -30,12 +30,25 @@
   had made before that step; it is now undone like any other failure. A
   failed edit made directly on a premise also restores that premise's
   checksums, which had kept describing the refused state.
-- **A failed edit on a premise no longer changes other premises.** In
-  `assistive` behavior, editing one premise also tidies the others. If that
-  tidying failed partway, for example because your `generateId` returned an
-  id already in use, the edit was refused but the premises tidied before the
-  failure stayed changed. They are now restored too, and a call to
-  `normalize()` that fails leaves every premise as it was.
+- **A failed edit on a premise no longer changes the rest of the argument.**
+  In `assistive` behavior, editing one premise also tidies the others. If
+  that tidying failed partway, for example because your `generateId` returned
+  an id already in use, the edit was refused but the premises tidied before
+  the failure stayed changed. They are now restored too. A call to
+  `normalize()` that fails leaves the argument as it was.
+- **A failed premise edit also takes back what your subscribers changed
+  during it.** If a subscriber edits the argument when it is told about a
+  premise edit, and that premise edit then fails, the subscriber's changes
+  are undone with it: to premises, variables, the conclusion and the
+  argument's extras. Before, they stayed, unless they were to the edited
+  premise. If a subscriber saves its own changes as it makes them, save them
+  after the outer edit has succeeded instead.
+- **A subscriber's own failed edit is undone completely.** If a subscriber
+  made an edit during another edit and caught its error, part of the failed
+  edit could stay in the premise being edited, and the outer edit's changeset
+  did not report it.
+- **`setExtras` and `updateExtras` on an argument are undone when a
+  subscriber throws**, like every other edit.
 - **Subscribers hear about a failed edit only if they heard about the
   change.** An edit that was refused before it changed anything, and a
   `rollback` that was itself refused, used to notify subscribers and give

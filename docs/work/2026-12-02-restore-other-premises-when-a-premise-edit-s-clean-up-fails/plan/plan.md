@@ -28,49 +28,52 @@ Rewritten to match what was built; the spec's Design says why it changed.
 
 `PE`:
 
-1. Add a private field `editScope`, a function given `undo` and `edit`, and an
-   `@internal` `setEditScope` beside `setOnMutate`. Clear the field in `detach`
-   (`PE:198`).
+1. Add a private field `editScope` with two functions, `run(undo, edit)` and
+   `coversPremise()`, and an `@internal` `setEditScope` beside `setOnMutate`.
+   Clear the field in `detach` (`PE:198`).
 2. In `withValidation` (`PE:326`), move the edit and its check into a local
    `edit` function that throws on failure and undoes nothing. Pass it and `undo`
-   to `editScope`; with none set, run `edit` and call `undo` if it throws.
-3. Make `undo` (`PE:333`) return at once when `removedFromArgument` is true, or
-   when the copy uses a variable that no longer exists.
+   to `editScope.run`; with none set, run `edit` and call `undo` if it throws.
+3. Run an edit directly, without a copy, only when this premise is already being
+   edited and `coversPremise()` is true.
 
 `AE`:
 
-1. Add a private field `premiseUndos`, a map from premise object to how to undo
-   it, and a private method `undoingPremisesOnError(edit, undos)`. It sets
-   `premiseUndos` to `undos` while `edit` runs. On failure it calls every undo
-   with notifications held and rethrows. On success it adds to the enclosing
-   map, if there is one, each premise that map lacks.
-2. In `wirePremiseEngine` (`AE:424`), set the edit scope to call it with a map
-   holding the edited premise's own undo.
-Done when criteria 1-4 and 6-9 pass, with every other test.
+1. Add a private field `undos`, an ordered map from what changed to how to undo
+   it, and a private method `undoingOnError(edit, undos)`. It sets the field
+   while `edit` runs. On failure it calls every undo, latest first, with
+   notifications held, and rethrows. On success it adds them to the enclosing
+   map, if there is one, except keys that map already has and anything after a
+   whole-argument undo.
+2. In `wirePremiseEngine` (`AE:424`), set the edit scope to call it.
+3. Run `withValidation`, `rollback` and `setExtras` through it.
+4. In `notifySubscribers`, give the listeners a map of their own.
+
+Done when criteria 1-4, 6-9, 10 and 11 pass, with every other test.
 
 ## Step 3: `engine.normalize()`
 
 Add criterion 5's test and watch it fail. In `normalize` (`AE:2351`), call
-`this.undoingPremisesOnError(() => normalizeArgument(this, tier))`. Done when it
+`this.undoingOnError(() => normalizeArgument(this, tier))`. Done when it
 passes.
 
 ## Documentation Sync
 
 - `docs/api-reference.md`: in the paragraph on failed mutations (line 564), say
-  a failed edit on a `PremiseEngine` also restores every premise normalization
-  changed.
+  what a failed edit on a `PremiseEngine` puts back, subscribers' changes
+  included.
 - `src/lib/core/interfaces/premise-engine.interfaces.ts`: the `TExpressionMutations`
   comment says a failed mutation leaves "the premise" as it was; say "the
-  argument's premises".
-- `AE` JSDoc of `normalize`: a failed call leaves the premises as they were.
-- `docs/release-notes/upcoming.md`: one entry under "Fixed".
-- `docs/changelogs/upcoming.md`: one entry under "Fixed".
-- `README.md`, `AGENTS.md`, `CLI_EXAMPLES.md`, the smoke test, the examples and
-  `skills/`: no trigger fires (no public signature, rule, command or invariant
-  changes).
+  argument", and that this includes subscribers' changes.
+- `AE` JSDoc of `normalize`: a failed call leaves the argument as it was.
+- `docs/release-notes/upcoming.md`: entries under "Fixed".
+- `docs/changelogs/upcoming.md`: entries under "Fixed".
+- `AGENTS.md`: every path that changes the argument runs inside `undoingOnError`.
+- `README.md`, `CLI_EXAMPLES.md`, the smoke test, the examples and
+  `skills/`: no trigger fires (no public signature, rule or command changes).
 
 ## Verification
 
-`pnpm run check` and `bash scripts/smoke-test.sh` (criterion 10). `git diff`
+`pnpm run check` and `bash scripts/smoke-test.sh` (criterion 12). `git diff`
 shows no change to `docs/api-surface.txt`: both additions are private or
 `@internal`.

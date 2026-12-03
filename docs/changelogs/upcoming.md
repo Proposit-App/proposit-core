@@ -43,20 +43,27 @@
 - `ArgumentEngine.withValidation` and `PremiseEngine.withValidation` undo on
   every error, including an `InvariantViolationError` from a nested edit;
   both had rethrown that one without restoring.
-- A failed premise edit also restores the other premises normalization
-  changed during it, and a failed `ArgumentEngine.normalize()` restores every
-  premise. Each nested premise edit already copied its own premise; the new
-  private `ArgumentEngine.undoingPremisesOnError` keeps the first such copy
-  per premise until the outer edit ends, so nothing more is copied. Calls
-  nest: an edit a subscriber makes during another is undone on its own when
-  it fails. `PremiseEngine.withValidation` hands its edit and its undo to the
-  argument through the new `@internal` `setEditScope`, and now also undoes
-  when the check after the edit throws rather than reporting violations.
-  The undo runs with notifications held, so subscribers are notified once,
-  after every premise is back. A premise whose earlier state uses a variable a
-  subscriber has since removed is not restored. Tests:
+- A failed premise edit, and a failed `ArgumentEngine.normalize()`, put back
+  everything that changed in the argument while they ran. The new private
+  `ArgumentEngine.undoingOnError` runs every edit and keeps how to undo each
+  change made inside it (`undos`), in order; on failure it undoes them latest
+  first, with notifications held, so subscribers are notified once. An edit
+  to a premise already copied that premise, and an edit to the argument the
+  whole argument, so those copies are kept rather than new ones made. After
+  the first whole-argument copy nothing more is kept. `withValidation`,
+  `rollback` and `setExtras` run through it too, so `setExtras` is now undone
+  when a subscriber throws.
+- `notifySubscribers` gives listeners' edits undos of their own, and a premise
+  edit made by a listener while that premise is being edited now copies it
+  (`PremiseEngine.withValidation`, `coversPremise`), so it is undone when it
+  fails even if the listener catches the error. A failed nested edit also no
+  longer leaves its entries in the changeset of the normalization it
+  interrupted.
+- `PremiseEngine.withValidation` hands its edit and its undo to the argument
+  through the new `@internal` `setEditScope`, and now also undoes when the
+  check after the edit throws rather than reporting violations. Tests:
   `test/core/rollback.test.ts` ("a failed premise edit restores the other
-  premises").
+  premises", "ArgumentEngine setExtras").
 - `PremiseEngine.restoreFromPremiseSnapshot` now calls `markDirty()`, so a
   failed premise edit no longer leaves cached checksums describing the
   refused state.

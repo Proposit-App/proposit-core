@@ -219,6 +219,13 @@ type TObservableState<
 }
 
 /**
+ * How to undo a series of changes, in the order they were made. The key is
+ * what the change was to: a premise engine, the argument engine itself for
+ * a change that copied the whole argument, or the argument's extras.
+ */
+type TUndos = Map<object | "extras", () => void>
+
+/**
  * Refuses stored variables carrying more than one kind of reference — a
  * claim, a premise, an expression. Each load path restores one kind at a
  * time, so such a variable would otherwise be added twice and fail with a
@@ -302,9 +309,9 @@ export class ArgumentEngine<
     private normalizationChanges:
         | TCoreChangeset<TExpr, TVar, TPremise, TArg>
         | undefined
-    // How to undo each premise changed so far by the premise edit or
-    // `normalize` call now running; undefined when none is.
-    private premiseUndos: Map<object, () => void> | undefined
+    // How to undo what has changed so far during the edit now running, in the
+    // order it changed; undefined when none is. See `undoingOnError`.
+    private undos: TUndos | undefined
     private cachedPremisesCollectionChecksum: string | null | undefined
     private cachedVariablesCollectionChecksum: string | null | undefined
     private expressionIndex: Map<string, string>
@@ -433,9 +440,11 @@ export class ArgumentEngine<
             () => new Set(this.variables.toArray().map((v) => v.id))
         )
         this.wireArgumentValidation(pe)
-        pe.setEditScope((undo, edit) =>
-            this.undoingPremisesOnError(edit, new Map([[pe, undo]]))
-        )
+        pe.setEditScope({
+            run: (undo, edit) =>
+                this.undoingOnError(edit, new Map([[pe, undo]])),
+            coversPremise: () => this.undos?.has(pe) ?? true,
+        })
         const premiseId = pe.getId()
         pe.setOnMutate(() => {
             this.markDirty()
@@ -448,39 +457,58 @@ export class ArgumentEngine<
     }
 
     /**
-     * Runs `edit`. If it throws, every premise it changed is put back as it
-     * was, subscribers who heard about a change are notified once after
-     * that, and the error is rethrown.
+     * Runs `edit`. If it throws, everything that changed in the argument
+     * while it ran is put back, subscribers who heard about a change are
+     * notified once after that, and the error is rethrown.
      *
-     * Every premise edit copies its own premise, so nothing more is copied:
-     * the edits made while `edit` runs hand over how to undo them when they
-     * succeed. Only the first one for each premise is kept, since it holds
-     * the state from before `edit`. `undos` starts with the edited premise's
-     * own, when `edit` is an edit to one premise.
+     * Nothing is copied for this: an edit to a premise already copies that
+     * premise, and one to the argument copies the whole argument, so the
+     * edits made while `edit` runs hand over how to undo them when they
+     * succeed. `undos` starts with the undo of `edit` itself, when it has
+     * one.
      */
-    private undoingPremisesOnError<T>(
-        edit: () => T,
-        undos = new Map<object, () => void>()
-    ): T {
-        const enclosing = this.premiseUndos
-        this.premiseUndos = undos
+    private undoingOnError<T>(edit: () => T, undos: TUndos = new Map()): T {
+        const enclosing = this.undos
+        const normalizationChanges = this.normalizationChanges
+        this.undos = undos
         let result: T
         try {
             result = edit()
         } catch (error) {
-            this.premiseUndos = enclosing
+            this.undos = enclosing
+            this.normalizationChanges = normalizationChanges
             this.holdNotifications(() => {
-                for (const undo of undos.values()) undo()
+                // Latest first, so each finds the state it was made in.
+                for (const undo of [...undos.values()].reverse()) undo()
             })
             throw error
         }
-        this.premiseUndos = enclosing
-        if (enclosing) {
-            for (const [premise, undo] of undos) {
-                if (!enclosing.has(premise)) enclosing.set(premise, undo)
-            }
-        }
+        this.undos = enclosing
+        this.keepUndos(undos)
         return result
+    }
+
+    /**
+     * Adds `undos` to those of the edit now running, if there is one. Only
+     * the first for each key is kept, since it holds the earliest state, and
+     * none after one for the whole argument, which covers all that follow.
+     */
+    private keepUndos(undos: TUndos): void {
+        if (!this.undos) return
+        for (const [changed, undo] of undos) {
+            if (this.undos.has(this)) return
+            if (!this.undos.has(changed)) this.undos.set(changed, undo)
+        }
+    }
+
+    /** Copies the whole argument and returns how to put it back. */
+    private captureUndo(): () => void {
+        const snap = this.snapshot()
+        const restore = {
+            livePremises: new Map(this.premises),
+            observed: this.captureObservableState(),
+        }
+        return () => this.rollbackInternal(snap, restore)
     }
 
     private wireArgumentValidation(
@@ -514,8 +542,19 @@ export class ArgumentEngine<
             return
         }
         this.deliveries++
-        for (const listener of this.listeners) {
-            listener()
+        // What a listener edits gets undos of its own, apart from those of
+        // the edit it is told about, so that its failed edits are undone
+        // even when it catches the error.
+        const enclosing = this.undos
+        const undos: TUndos = new Map()
+        this.undos = enclosing && undos
+        try {
+            for (const listener of this.listeners) {
+                listener()
+            }
+        } finally {
+            this.undos = enclosing
+            this.keepUndos(undos)
         }
     }
 
@@ -637,33 +676,28 @@ export class ArgumentEngine<
         if (this.restoringFromSnapshot) {
             return fn()
         }
-        const snap = this.snapshot()
-        const restore = {
-            livePremises: new Map(this.premises),
-            observed: this.captureObservableState(),
-        }
+        const undo = this.captureUndo()
         // Suppress PremiseEngine-level validation during ArgumentEngine
         // mutations. The ArgumentEngine will do its own validation at the end.
         this.suppressPremiseValidation()
         try {
-            // Every error the edit throws is undone, an InvariantViolationError
-            // from a nested edit included: the nested edit only undid its own
-            // part.
-            let result: T
-            try {
-                result = fn()
-            } catch (e) {
-                this.rollbackInternal(snap, restore)
-                throw e
-            }
-            const validation = this.validateInvariants()
-            if (!validation.ok) {
-                this.rollbackInternal(snap, restore)
-                throw new InvariantViolationError(validation.violations)
-            }
-            return result
+            return this.undoingOnError(
+                () => {
+                    const result = fn()
+                    this.assertInvariants()
+                    return result
+                },
+                new Map([[this, undo]])
+            )
         } finally {
             this.restorePremiseValidation()
+        }
+    }
+
+    private assertInvariants(): void {
+        const validation = this.validateInvariants()
+        if (!validation.ok) {
+            throw new InvariantViolationError(validation.violations)
         }
     }
 
@@ -969,7 +1003,8 @@ export class ArgumentEngine<
             combinedChecksum,
             respondsTo,
         } = this.argument as Record<string, unknown>
-        this.argument = {
+        const previous = this.argument
+        const next = {
             ...withoutUndefinedValues(extras),
             id,
             version,
@@ -978,14 +1013,33 @@ export class ArgumentEngine<
             ...(descendantChecksum !== undefined ? { descendantChecksum } : {}),
             ...(combinedChecksum !== undefined ? { combinedChecksum } : {}),
         } as TOptionalChecksum<TArg>
-        this.markDirty()
+        const undo = (): void => {
+            this.argument = previous
+            this.markDirty()
+            this.notifySubscribers()
+        }
+        return this.undoingOnError(
+            () => {
+                this.argument = next
+                this.markDirty()
 
-        const collector = new ChangeCollector<TExpr, TVar, TPremise, TArg>()
-        this.flushChecksums()
-        collector.setArgument(this.getArgument())
-        this.notifySubscribers()
+                const collector = new ChangeCollector<
+                    TExpr,
+                    TVar,
+                    TPremise,
+                    TArg
+                >()
+                this.flushChecksums()
+                collector.setArgument(this.getArgument())
+                this.notifySubscribers()
 
-        return { result: this.getExtras(), changes: collector.toChangeset() }
+                return {
+                    result: this.getExtras(),
+                    changes: collector.toChangeset(),
+                }
+            },
+            new Map([["extras", undo]])
+        )
     }
 
     public updateExtras(
@@ -2388,12 +2442,12 @@ export class ArgumentEngine<
      * or `'permissive'` mode. The engine's `behavior` setting is not
      * mutated by this call.
      *
-     * If it throws, every premise is left as it was before the call.
+     * If it throws, the argument is left as it was before the call.
      *
      * @since 1.0.0
      */
     public normalize(tier: TGrammarTier = "presentable"): void {
-        this.undoingPremisesOnError(() => normalizeArgument(this, tier))
+        this.undoingOnError(() => normalizeArgument(this, tier))
     }
 
     // Normalization is reached via `engine.normalize(tier?)`, which
@@ -2842,25 +2896,16 @@ export class ArgumentEngine<
     ): void {
         // Held, so a rollback that is itself rejected and undone tells no one.
         this.holdNotifications(() => {
-            const preRollbackSnap = this.snapshot()
-            const restore = {
-                livePremises: new Map(this.premises),
-                observed: this.captureObservableState(),
-            }
             // A snapshot can fail to load partway, after premises were
             // detached and the variable store emptied, so any error from the
             // restore is undone the same way as a failed check.
-            try {
-                this.rollbackInternal(snapshot)
-            } catch (error) {
-                this.rollbackInternal(preRollbackSnap, restore)
-                throw error
-            }
-            const validation = this.validateInvariants()
-            if (!validation.ok) {
-                this.rollbackInternal(preRollbackSnap, restore)
-                throw new InvariantViolationError(validation.violations)
-            }
+            this.undoingOnError(
+                () => {
+                    this.rollbackInternal(snapshot)
+                    this.assertInvariants()
+                },
+                new Map([[this, this.captureUndo()]])
+            )
         })
     }
 

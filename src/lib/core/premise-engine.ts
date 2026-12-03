@@ -93,11 +93,19 @@ type TMutationFollowUp<
     ): TCoreChangeset<TExpr, TVar, TPremise, TArg> | undefined
 }["run"]
 
-/**
- * Runs `edit`, an edit to one premise, and returns its result. If it throws,
- * calls `undo`, which puts that premise back, and rethrows.
- */
-type TEditScope = <T>(undo: () => void, edit: () => T) => T
+/** How an argument undoes the failed edits of one of its premises. */
+type TEditScope = {
+    /**
+     * Runs `edit` and returns its result. If it throws, calls `undo`, which
+     * puts the premise back, and rethrows.
+     */
+    run<T>(undo: () => void, edit: () => T): T
+    /**
+     * Whether undoing the edit now running would put this premise back, so
+     * that an edit made as a part of it needs no undo of its own.
+     */
+    coversPremise(): boolean
+}
 
 export class PremiseEngine<
     TArg extends TCoreArgument = TCoreArgument,
@@ -242,8 +250,8 @@ export class PremiseEngine<
 
     /**
      * Sets what runs each edit and undoes it on failure. The owning
-     * `ArgumentEngine` uses it to undo, together with the edit, what the
-     * edit changed in other premises.
+     * `ArgumentEngine` uses it to undo, together with the edit, everything
+     * else that changed in the argument while it ran.
      *
      * @internal
      */
@@ -310,16 +318,6 @@ export class PremiseEngine<
         }
     }
 
-    private hasVariablesOf(
-        snap: ReturnType<PremiseEngine["premiseSnapshot"]>
-    ): boolean {
-        return snap.expressionSnapshot.expressions.every(
-            (expression) =>
-                expression.type !== "variable" ||
-                this.variables.hasVariable(expression.variableId)
-        )
-    }
-
     private restoreFromPremiseSnapshot(
         snap: ReturnType<PremiseEngine["premiseSnapshot"]>
     ): void {
@@ -348,23 +346,24 @@ export class PremiseEngine<
      * has no argument). When the edit throws anything, or the check fails,
      * the premise is put back as it was before the edit and the error is
      * rethrown. A premise in an argument leaves that to the argument, which
-     * also puts back every other premise the edit changed, as normalization
-     * does. If the attempt had already told the argument about a change, the
-     * argument is told again, so its subscribers see the change taken back.
+     * also puts back everything else that changed while the edit ran. If the
+     * attempt had already told the argument about a change, the argument is
+     * told again, so its subscribers see the change taken back.
+     *
+     * An edit that is a step of another edit to this premise is undone with
+     * it. One that a subscriber makes while this premise is being edited is
+     * not such a step: the subscriber may catch its failure, so it is undone
+     * on its own.
      */
     protected withValidation<T>(fn: () => T): T {
         this.assertAttached()
-        if (this.insideValidation) {
+        const alreadyInside = this.insideValidation
+        if (alreadyInside && (this.editScope?.coversPremise() ?? true)) {
             return fn()
         }
         const snap = this.premiseSnapshot()
         const announcedBefore = this.mutationAnnouncements
         const undo = (): void => {
-            // Removed since: its reads keep describing it as it left.
-            if (this.removedFromArgument) return
-            // A subscriber removed a variable the old state uses. Variables
-            // are not put back, so restoring would leave it used but missing.
-            if (!this.hasVariablesOf(snap)) return
             this.restoreFromPremiseSnapshot(snap)
             if (this.mutationAnnouncements !== announcedBefore) {
                 this.announceMutation()
@@ -381,10 +380,10 @@ export class PremiseEngine<
                 }
                 return result
             } finally {
-                this.insideValidation = false
+                this.insideValidation = alreadyInside
             }
         }
-        if (this.editScope) return this.editScope(undo, edit)
+        if (this.editScope) return this.editScope.run(undo, edit)
         try {
             return edit()
         } catch (error) {

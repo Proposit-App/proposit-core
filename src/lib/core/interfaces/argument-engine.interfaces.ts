@@ -1061,7 +1061,7 @@ export interface TArgumentLifecycle<
      * Bypasses `behavior`: cleanup runs regardless of whether the
      * engine is in `'assistive'` or `'permissive'` mode.
      *
-     * If it throws, every premise is left as it was before the call.
+     * If it throws, the argument is left as it was before the call.
      *
      * @since 1.0.0
      */

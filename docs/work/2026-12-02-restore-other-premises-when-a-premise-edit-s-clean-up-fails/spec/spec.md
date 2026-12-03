@@ -15,6 +15,9 @@ What a consumer can see:
    was, not only the edited one.
 2. A failed `engine.normalize()` leaves every premise as it was (maintainer
    decision 1 below).
+3. Both also take back what a subscriber changed in the argument while they
+   ran: premises, variables, the conclusion, extras.
+4. A failed `ArgumentEngine.setExtras` is undone, like every other edit.
 
 ## Problem
 
@@ -74,18 +77,23 @@ Every place that runs several premise edits in a row, repository-wide:
    argument is as it was before the edit: expressions, extras, checksums, and
    the argument's expression index.
 2. The same holds when `engine.normalize()` fails (decision 1).
-3. No premise is copied that is not copied today. In particular no edit copies
-   the whole argument.
+3. No premise edit copies the whole argument, and none copies a premise that is
+   not copied today, except one a subscriber makes to a premise that is being
+   edited.
 4. Subscribers told about a change that is then taken back are told again once
    everything is restored.
+5. A failed edit never leaves the argument less valid than it was before the
+   edit, whatever subscribers changed meanwhile.
+6. An edit a subscriber makes during another edit, and that fails, is undone
+   exactly, also in the premise being edited. The outer edit's changeset matches
+   what the engine then holds.
 
 ## Non-goals
 
 - What normalization does, and when it runs.
 - Whether a failure while normalizing one premise should refuse an edit to
   another (decision 3).
-- Undoing changes a subscriber makes to variables or premises through the
-  argument while normalization is running.
+- Undoing a change of the `behavior` setting, or of the claim libraries.
 - The building and repairing calls in the sweep (decision 2).
 - The argument accepting the same expression id in two premises, which is its
   own work item.
@@ -106,26 +114,29 @@ only added cost is holding the copies until the outer edit ends.
 - The first copy is the right one: it holds the state before the outer edit
   touched that premise.
 - Edits nest. A subscriber can make an edit during another one and catch its
-  failure, so each edit keeps its own copies and hands them to the edit around
-  it only when it succeeds. (Corrected during implementation: one set of copies
-  for the outermost edit left the other premises changed in this case.)
-- A premise that left the argument meanwhile (a subscriber removed it) is
-  detached and is not restored.
-- All of them, the edited premise included, are restored with notifications
-  held, so subscribers get one notification, after all are back, and only if
-  they had heard about a change. A subscriber that throws during the undo
-  cannot stop the rest from being restored. (Corrected during implementation:
-  the edited premise was to notify on its own first, which showed subscribers
-  a partly restored argument.)
+  failure, so each edit keeps its own undos and hands them to the edit around
+  it only when it succeeds.
+- **Edits to the argument are kept the same way.** `ArgumentEngine.withValidation`
+  and `rollback` already copy the whole argument before they run. When a
+  subscriber makes such an edit, that copy is kept instead of dropped. Undoing
+  goes latest first, so the argument's variables, premises and conclusion are
+  back before the premises changed earlier are restored. The result is exactly
+  the state before the edit, so there is no question of whether that state is
+  still allowed. `setExtras` on the argument, which copies nothing, keeps the
+  previous argument entry.
+- Listeners' edits get undos apart from those of the edit they are told about. A
+  premise being edited is therefore copied again when a listener's edit changes
+  it, and that edit is undone on its own when it fails.
+- What a failed edit added to the changes normalization is collecting is dropped.
+- All of it is restored with notifications held, so subscribers get one
+  notification, after everything is back, and only if they had heard about a
+  change. A subscriber that throws during the undo cannot stop the rest from
+  being restored.
 - A final check that throws, rather than reporting violations, is a failure
-  like any other. Until now the edited premise was not restored then.
-- A premise whose copy uses a variable that no longer exists is left as it is.
-  Only a subscriber can have removed the variable, and variables are not put
-  back, so restoring would leave an expression using a missing variable and the
-  argument would refuse every later edit made through it. (Corrected during
-  implementation: the design had missed this case.)
-- An edit inside `ArgumentEngine.withValidation` also does all this; the argument
-  restores everything afterwards anyway.
+  like any other.
+
+The first version restored premises only, and skipped a premise whose copy used
+a variable a subscriber had removed. That could leave a circular binding behind.
 
 A throwaway prototype of the first version of this design passed all existing tests and criteria
 1-9 below. At `d931c6a9`, criteria 1-7 fail and 8-9 pass.
@@ -133,6 +144,9 @@ A throwaway prototype of the first version of this design passed all existing te
 ### Alternatives rejected
 
 - _Copy the whole argument on every premise edit._ The request forbids it.
+- _Check whether the old state is still allowed before restoring each premise._
+  It needs a second copy to return to, depends on the order of the premises, and
+  leaves the failed edit partly in place.
 - _Run normalization inside `ArgumentEngine.withValidation`._ That copies the
   whole argument on each assistive edit, and its full check would refuse edits
   to arguments that can be edited today, for example one with a variable whose
@@ -183,14 +197,23 @@ just before the call.
    and after; it guards Goal 3.
 9. A successful edit that normalizes other premises keeps their changes and
    reports them in its changeset. Passes before and after.
-10. `pnpm run check` and `bash scripts/smoke-test.sh` pass.
+10. A subscriber changes the argument during an edit on a premise and throws. The
+    changes: a variable rebound so that the old state would be circular; a
+    variable removed and its id reused; a variable or a premise removed; a
+    premise added; another conclusion; extras; a rollback. Each time the argument
+    is unchanged, valid, accepts a later `addVariable`, and holds the same
+    premise objects.
+11. A subscriber's failing edit during an edit on `p1`, to `p3` or to `p1`
+    itself, changes nothing, and the outer edit's changeset lists what
+    normalization removed from `p1`. One that fails during normalization is
+    absent from that changeset.
+12. `pnpm run check` and `bash scripts/smoke-test.sh` pass.
 
 ## Risks
 
-- **A subscriber that edits the argument during a premise edit that fails.** Its
-  successful premise edits are undone with the failed edit; its changes to
-  variables are not. Before this change such a premise edit survived unless it
-  was to the edited premise. If it removed a variable, premises that used it
-  keep whatever the failed edit and normalization had done to them.
+- **A subscriber that edits the argument during a premise edit that fails.** All
+  its changes are undone with the failed edit. Before this change they survived
+  unless they were to the edited premise. A subscriber that had already saved
+  them elsewhere now disagrees with the engine.
 - **Memory.** Loading a large, unnormalized argument and editing it holds one
   copy of each changed premise until that first edit ends.
