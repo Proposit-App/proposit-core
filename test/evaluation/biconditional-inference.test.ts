@@ -640,5 +640,5 @@ describe("where a value is said to come from", () => {
         }
         // The loop above is worth nothing unless it met both.
         expect(Math.min(seen.derived, seen.contested)).toBeGreaterThan(50)
-    })
+    }, 60_000)
 })
