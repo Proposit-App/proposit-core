@@ -30,12 +30,16 @@
       accepted inferences filled one unknown variable with opposite values.
     - `claimAttribution` is now omitted when no `implies` or `iff` is
       accepted, as its documentation always said.
-    - A left side that is a variable bound to another premise of the same
-      argument (`bindVariableToPremise`) now takes that premise's value, as
-      premise evaluation always gave it, so an accepted `V → B` gives `B` true
-      once `V`'s premise holds. Before, inference never fired from such a
-      variable, and read a value set on the variable itself instead, which
-      premise evaluation ignores; that value is now ignored here too.
+    - **An accepted conditional whose left side is a variable bound to
+      another premise of the same argument now infers.** This is a
+      sub-conclusion used as an antecedent: `V` is bound with
+      `bindVariableToPremise` to a premise, and `V → B` is accepted. Before,
+      inference always read such a left side as unknown (or read a value set
+      on `V` itself, which premise evaluation ignores), so `V → B` never
+      filled `B`. Now `V` takes its premise's value, exactly as premise
+      evaluation gives it, and a value set on `V` itself is ignored here too.
+      Evaluation results for arguments with such a premise can change; see
+      the last row of the table below.
 
     Rejecting a step is unchanged: it strikes the whole premise, the conclusion
     premise and derivation premises are never struck, and struck premises stay
@@ -45,14 +49,15 @@
     result is `conclusionTrue` / `assertedByReader` / `reachedWithoutAssertion`
     / `contestedVariableIds`:
 
-    | Input                                                                 | Before                               | After                                                                      |
-    | --------------------------------------------------------------------- | ------------------------------------ | -------------------------------------------------------------------------- |
-    | conclusion `Q ∧ R` accepted, nothing set                              | `true` / no / yes / none             | `null` / no / no / none                                                    |
-    | conclusion `B`, premise `A → B`, reader `A` true and `B` false        | `"contested"` / yes / yes / `A`, `B` | `false` / yes / yes / none, and an `assignmentContradicted` entry for `B`  |
-    | conclusion `B`, premise `A → B` **rejected**, reader `A` and `B` true | `true` / yes / no / none             | unchanged                                                                  |
-    | conclusion `C`, premise `(A ∧ B) → C`, nothing set                    | `true` / no / yes / none             | `null` / no / no / none                                                    |
-    | conclusion `A`, premise `A → B`, reader `B` false                     | `false` / no / no / none             | `null` / no / no / none, and an `antecedentUnresolved` entry for `A`       |
-    | conclusion `B`, premise `(A ∧ C) → B`, reader `B` false               | `"contested"` / yes / yes / `B`      | `false` / yes / no / none, and an `antecedentUnresolved` entry for `A ∧ C` |
+    | Input                                                                       | Before                               | After                                                                      |
+    | --------------------------------------------------------------------------- | ------------------------------------ | -------------------------------------------------------------------------- |
+    | conclusion `Q ∧ R` accepted, nothing set                                    | `true` / no / yes / none             | `null` / no / no / none                                                    |
+    | conclusion `B`, premise `A → B`, reader `A` true and `B` false              | `"contested"` / yes / yes / `A`, `B` | `false` / yes / yes / none, and an `assignmentContradicted` entry for `B`  |
+    | conclusion `B`, premise `A → B` **rejected**, reader `A` and `B` true       | `true` / yes / no / none             | unchanged                                                                  |
+    | conclusion `C`, premise `(A ∧ B) → C`, nothing set                          | `true` / no / yes / none             | `null` / no / no / none                                                    |
+    | conclusion `A`, premise `A → B`, reader `B` false                           | `false` / no / no / none             | `null` / no / no / none, and an `antecedentUnresolved` entry for `A`       |
+    | conclusion `B`, premise `(A ∧ C) → B`, reader `B` false                     | `"contested"` / yes / yes / `B`      | `false` / yes / no / none, and an `antecedentUnresolved` entry for `A ∧ C` |
+    | conclusion `B`, premises `C` and `V → B`, `V` bound to `C`, reader `C` true | `null` / no / no / none              | `true` / no / yes / none (`B` inferred from `V`)                           |
 
     **If you relied on an inference that no longer happens,** write it as a
     conditional:

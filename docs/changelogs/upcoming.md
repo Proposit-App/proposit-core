@@ -25,7 +25,9 @@
   same argument through that premise (`readVariable`), evaluated over the
   closure's current values, as `createPremiseBoundResolver` does for premise
   evaluation; a value seeded on the bound variable itself is no longer read.
-  Inference therefore fires from a premise-bound antecedent, and
+  Inference therefore fires from a premise-bound antecedent (a sub-conclusion
+  used as an antecedent), which before always read as unknown, so results for
+  arguments with such a premise change; and
   `fromVariableIds` lists such a variable when its premise has a value. An
   excluded premise is still read when a variable is bound to it (premise
   evaluation reads it too); only the accepted steps come from premises not
