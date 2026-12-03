@@ -248,6 +248,11 @@ export interface TPremiseCrud<
      * returns — the post-mutation E-7 will continue to pass because
      * a conclusion stays designated throughout.
      *
+     * The removed premise's `PremiseEngine` is detached (its `detached`
+     * property becomes `true`): a caller still holding it can read it as
+     * it was, but every edit through it throws. If the removal fails and
+     * is undone, the same object comes back, still attached.
+     *
      * @param premiseId - The ID of the premise to remove.
      * @returns The removed premise data, or `undefined` if not found.
      */
@@ -988,9 +993,23 @@ export interface TArgumentLifecycle<
      */
     snapshot(): TArgumentEngineSnapshot<TArg, TPremise, TExpr, TVar>
     /**
-     * Restores the engine to a previously captured snapshot state.
+     * Restores the engine to a previously captured snapshot state, in
+     * place: the result equals what `fromSnapshot` builds from the same
+     * snapshot, but the engine keeps its own variable store, expression
+     * index, and the `PremiseEngine` of every premise the snapshot
+     * contains, so premise objects callers hold stay the engine's and show
+     * the restored state. A premise object whose premise the snapshot
+     * lacks is detached and refuses edits. Subscribers are notified once,
+     * after the engine is fully restored.
+     *
+     * A premise removed with `removePremise` after the snapshot was taken
+     * comes back as a new object, since its old one was detached on
+     * removal; call `getPremise` again for it.
      *
      * @param snapshot - The snapshot to restore from.
+     * @throws {InvariantViolationError} If the restored state fails the
+     *   Structural checks. The engine is then left as it was before the
+     *   call, and subscribers are not notified.
      */
     rollback(
         snapshot: TArgumentEngineSnapshot<TArg, TPremise, TExpr, TVar>

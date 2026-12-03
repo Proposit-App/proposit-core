@@ -1,1 +1,66 @@
 # Upcoming changelog
+
+## Added
+
+- `PremiseEngine.detached` (public read-only getter, declared on
+  `TPremiseIdentity`), backed by a private `removedFromArgument` flag. A new
+  `@internal` `PremiseEngine.detach()` gives the premise its own copy of the
+  variables (`VariableManager.fromSnapshot(this.variables.snapshot())`),
+  drops the expression index and all six callbacks, and sets the flag; it is
+  idempotent. A private `assertAttached()` runs first in `withValidation`
+  (ahead of the nested-call shortcut) and in `loadExpressions`, so every
+  edit throws on a detached premise. Tests: `test/core/snapshots.test.ts`
+  ("PremiseEngine — detached").
+- `@internal` `VariableManager.resetFromSnapshot` and
+  `PremiseEngine.resetFromSnapshot`, which reset an existing object from a
+  snapshot; both `fromSnapshot` methods now build through them, so the two
+  paths cannot drift. `PremiseEngine.resetFromSnapshot` clears the checksum
+  caches and clears the detached flag.
+
+## Fixed
+
+- `ArgumentEngine.rollbackInternal` (behind `rollback` and every failed
+  edit) resets the variable store, the expression index and every surviving
+  `PremiseEngine` in place instead of replacing them, then re-wires each
+  premise. Premise engines whose premise the snapshot lacks are detached
+  before the shared store changes. `withValidation` and `rollback` record
+  the premise engines live when they began (`livePremises`) and prefer them,
+  so an edit that removed or re-created a premise restores the caller's
+  object. The variable store is now reset with the configuration the
+  constructor gives it (including `generateId`), which a JSON-round-tripped
+  snapshot had lacked, so the restored `snapshot()` equals the one
+  `fromSnapshot` builds. Tests: new `test/core/rollback.test.ts`.
+- `ArgumentEngine.removePremise` detaches the removed `PremiseEngine`;
+  editing it used to succeed and leave `expressionIndex` naming a premise
+  the argument no longer held.
+- `ArgumentEngine.withValidation` and `PremiseEngine.withValidation` undo on
+  every error, including an `InvariantViolationError` from a nested edit;
+  both had rethrown that one without restoring.
+- `PremiseEngine.restoreFromPremiseSnapshot` now calls `markDirty()`, so a
+  failed premise edit no longer leaves cached checksums describing the
+  refused state.
+- Notifications after a failed edit: `notifySubscribers` counts deliveries
+  (`deliveries`). `withValidation` captures the observable state
+  (`TObservableState`: the cached reactive snapshot, a copy of
+  `reactiveDirty`, `deliveries`, `notificationOwed`) and the restore puts it
+  back, notifying only when a delivery happened during the edit. `rollback`
+  now runs inside `holdNotifications`, so a rejected rollback notifies no
+  one and a successful one notifies once. `rollback` also undoes its restore
+  when the restore itself throws (a snapshot that fails to load partway), not
+  only when the final check fails. Each undo applies the notification rule on
+  its own, so a nested failure that had notified, inside an outer edit that is
+  undone too, notifies once per undo. On a premise, `onMutate` calls go
+  through a private `announceMutation()` that counts them; a failed premise
+  edit that had announced a change announces again after restoring.
+
+## Changed
+
+- Comments that described rollback as replacing the variable manager or the
+  premise engines (`ArgumentEngine` normalization re-entrance guard and
+  `asClaimVariableContext`, `PremiseEngine.asReadContext`) now describe the
+  in-place restore.
+- Docs: `README.md`'s `removePremise` cascade row said the conclusion
+  becomes unset; it states the lowest-id promotion, as does
+  `skills/proposit-core/docs/building-arguments.md`. `docs/api-reference.md`
+  headings for `getPremise`, `listPremises`, `getConclusionPremise` and
+  `listSupportingPremises` named the old `PremiseManager` type.

@@ -1,1 +1,42 @@
 # Upcoming release notes
+
+## Added
+
+- **Tell whether a premise object still belongs to its argument.**
+  `PremiseEngine` has a new read-only `detached` property. It becomes `true`
+  when the premise leaves its argument: when it is removed with
+  `removePremise`, or when a `rollback` restores a state that does not
+  contain it. A detached premise still answers reads as it was when it left,
+  but every edit through it throws.
+
+## Fixed
+
+- **Premise objects you hold stay valid after a failed edit or a
+  `rollback`.** Both used to replace every `PremiseEngine` with a new object,
+  so one you had kept showed the state from before the rollback, and edits
+  through it went nowhere the argument could see. The engine now restores
+  its premises in place: the object you hold is still the one `getPremise`
+  returns, and it shows the restored state. One case still gives a new
+  object: take a snapshot, remove a premise with `removePremise`, then
+  `rollback` to the snapshot. The removed premise's object was detached when
+  it was removed, so call `getPremise` again for it.
+- **Editing a removed premise's object now throws.** It used to succeed and
+  leave the argument believing it held an expression it did not. If you
+  keep premise objects across edits, check `detached` before editing one, or
+  get it again with `getPremise`.
+- **A failed edit is undone completely.** An edit that failed because a
+  nested step threw an `InvariantViolationError` used to keep the changes it
+  had made before that step; it is now undone like any other failure. A
+  failed edit made directly on a premise also restores that premise's
+  checksums, which had kept describing the refused state.
+- **Subscribers hear about a failed edit only if they heard about the
+  change.** An edit that was refused before it changed anything, and a
+  `rollback` that was itself refused, used to notify subscribers and give
+  `getSnapshot()` a new object. They now notify no one, and `getSnapshot()`
+  returns the same object as before. When a failed edit had already
+  notified subscribers, they are notified again once it is undone, so they
+  see the change taken back.
+- **A `rollback` to a snapshot that fails to load leaves the engine as it
+  was.** If loading the snapshot throws partway, for example because two of
+  its variables share a symbol, the engine is put back as it was before the
+  call, notifies no one, and the error is rethrown.

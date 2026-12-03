@@ -189,6 +189,35 @@ export type TArgumentEngineSnapshot<
     config?: TLogicEngineOptions
 }
 
+/** Which parts of the reactive snapshot must be rebuilt on the next read. */
+type TReactiveDirtyFlags = {
+    argument: boolean
+    variables: boolean
+    roles: boolean
+    premiseIds: Set<string>
+    allPremises: boolean
+}
+
+/**
+ * What subscribers can observe of an engine, saved when an edit begins so
+ * that a failed edit can put it back: the cached reactive snapshot and what
+ * of it is stale, how many notifications had gone out, and whether one was
+ * owed by an enclosing hold.
+ */
+type TObservableState<
+    TArg extends TCoreArgument,
+    TPremise extends TCorePremise,
+    TExpr extends TCorePropositionalExpression,
+    TVar extends TCorePropositionalVariable,
+> = {
+    cachedReactiveSnapshot:
+        | TReactiveSnapshot<TArg, TPremise, TExpr, TVar>
+        | undefined
+    reactiveDirty: TReactiveDirtyFlags
+    deliveries: number
+    notificationOwed: boolean
+}
+
 /**
  * Refuses stored variables carrying more than one kind of reference — a
  * claim, a premise, an expression. Each load path restores one kind at a
@@ -253,8 +282,8 @@ export class ArgumentEngine<
     private generateId: () => string
     private restoringFromSnapshot = false
     // Re-entrance guard for the AN post-mutation hook. Each premise's
-    // mutation follow-up (`followUpWithNormalization`, wired at three
-    // sites: createPremise, fromSnapshot, restoreFromSnapshot) runs
+    // mutation follow-up (`followUpWithNormalization`, set by
+    // `wirePremiseEngine` wherever a premise engine is added) runs
     // `runAssistiveNormalization(this)` after every successful mutation
     // when `behavior === 'assistive'`. AN itself mutates premises
     // (removeExpression / reparentExpression / wrapInFormula), which
@@ -282,7 +311,11 @@ export class ArgumentEngine<
     // when the outermost hold ends.
     private notificationHoldDepth = 0
     private notificationOwed = false
-    private reactiveDirty = {
+    // How many times listeners have been called. A failed edit compares it
+    // with the count when the edit began to tell whether anyone was told
+    // about a change it is taking back.
+    private deliveries = 0
+    private reactiveDirty: TReactiveDirtyFlags = {
         argument: true,
         variables: true,
         roles: true,
@@ -438,8 +471,26 @@ export class ArgumentEngine<
             this.notificationOwed = true
             return
         }
+        this.deliveries++
         for (const listener of this.listeners) {
             listener()
+        }
+    }
+
+    private captureObservableState(): TObservableState<
+        TArg,
+        TPremise,
+        TExpr,
+        TVar
+    > {
+        return {
+            cachedReactiveSnapshot: this.cachedReactiveSnapshot,
+            reactiveDirty: {
+                ...this.reactiveDirty,
+                premiseIds: new Set(this.reactiveDirty.premiseIds),
+            },
+            deliveries: this.deliveries,
+            notificationOwed: this.notificationOwed,
         }
     }
 
@@ -545,22 +596,30 @@ export class ArgumentEngine<
             return fn()
         }
         const snap = this.snapshot()
+        const restore = {
+            livePremises: new Map(this.premises),
+            observed: this.captureObservableState(),
+        }
         // Suppress PremiseEngine-level validation during ArgumentEngine
         // mutations. The ArgumentEngine will do its own validation at the end.
         this.suppressPremiseValidation()
         try {
-            const result = fn()
+            // Every error the edit throws is undone, an InvariantViolationError
+            // from a nested edit included: the nested edit only undid its own
+            // part.
+            let result: T
+            try {
+                result = fn()
+            } catch (e) {
+                this.rollbackInternal(snap, restore)
+                throw e
+            }
             const validation = this.validateInvariants()
             if (!validation.ok) {
-                this.rollbackInternal(snap)
+                this.rollbackInternal(snap, restore)
                 throw new InvariantViolationError(validation.violations)
             }
             return result
-        } catch (e) {
-            if (!(e instanceof InvariantViolationError)) {
-                this.rollbackInternal(snap)
-            }
-            throw e
         } finally {
             this.restorePremiseValidation()
         }
@@ -1170,6 +1229,9 @@ export class ArgumentEngine<
                 this.expressionIndex.delete(expr.id)
             }
             this.premises.delete(premiseId)
+            // A caller may still hold this premise engine; cut it off so an
+            // edit through it cannot reach this argument's index or callbacks.
+            pm.detach()
             collector.removedPremise(data)
             // Invariant guard: a non-empty argument always has a
             // conclusion designated. When the removed premise was
@@ -2730,48 +2792,143 @@ export class ArgumentEngine<
     public rollback(
         snapshot: TArgumentEngineSnapshot<TArg, TPremise, TExpr, TVar>
     ): void {
-        const preRollbackSnap = this.snapshot()
-        this.rollbackInternal(snapshot)
-        const validation = this.validateInvariants()
-        if (!validation.ok) {
-            this.rollbackInternal(preRollbackSnap)
-            throw new InvariantViolationError(validation.violations)
-        }
+        // Held, so a rollback that is itself rejected and undone tells no one.
+        this.holdNotifications(() => {
+            const preRollbackSnap = this.snapshot()
+            const restore = {
+                livePremises: new Map(this.premises),
+                observed: this.captureObservableState(),
+            }
+            // A snapshot can fail to load partway, after premises were
+            // detached and the variable store emptied, so any error from the
+            // restore is undone the same way as a failed check.
+            try {
+                this.rollbackInternal(snapshot)
+            } catch (error) {
+                this.rollbackInternal(preRollbackSnap, restore)
+                throw error
+            }
+            const validation = this.validateInvariants()
+            if (!validation.ok) {
+                this.rollbackInternal(preRollbackSnap, restore)
+                throw new InvariantViolationError(validation.violations)
+            }
+        })
     }
 
+    /**
+     * Puts the engine back to `snapshot` in place: the variable store, the
+     * expression index and every premise engine whose premise is in the
+     * snapshot stay the same objects, so references callers hold keep
+     * working. A premise engine whose premise the snapshot lacks is
+     * detached. `livePremises`, when given, records the premise engines that
+     * were live when the snapshot was taken; they are preferred, so a
+     * premise an edit removed or replaced comes back as the object the
+     * caller held before it. `observed`, when given, is what subscribers
+     * could see when that snapshot was taken: since the restored engine is
+     * exactly that state, its cached reactive snapshot is put back, and
+     * subscribers are notified only if a notification reached them since.
+     */
     private rollbackInternal(
-        snapshot: TArgumentEngineSnapshot<TArg, TPremise, TExpr, TVar>
+        snapshot: TArgumentEngineSnapshot<TArg, TPremise, TExpr, TVar>,
+        options: {
+            livePremises?: Map<
+                string,
+                PremiseEngine<TArg, TPremise, TExpr, TVar>
+            >
+            observed?: TObservableState<TArg, TPremise, TExpr, TVar>
+        } = {}
     ): void {
-        this.argument = withOwnRespondsTo({ ...snapshot.argument })
-        this.checksumConfig = normalizeChecksumConfig(
-            snapshot.config?.checksumConfig
-        )
-        this.positionConfig = snapshot.config?.positionConfig
-        this.variables = VariableManager.fromSnapshot<TVar>(snapshot.variables)
-        this.premises = new Map()
-        this.expressionIndex = new Map()
-        for (const premiseSnap of snapshot.premises) {
-            const pe = PremiseEngine.fromSnapshot<TArg, TPremise, TExpr, TVar>(
-                premiseSnap,
-                this.argument,
-                this.variables,
-                this.expressionIndex
+        this.holdNotifications(() => {
+            const { livePremises, observed } = options
+            const reused = new Map<
+                string,
+                PremiseEngine<TArg, TPremise, TExpr, TVar>
+            >()
+            for (const premiseSnap of snapshot.premises) {
+                const id = premiseSnap.premise.id
+                const pe = livePremises?.get(id) ?? this.premises.get(id)
+                if (pe) reused.set(id, pe)
+            }
+            // Detach what does not survive before anything shared changes,
+            // so each keeps the variables as they were when it left.
+            const kept = new Set(reused.values())
+            for (const pe of [
+                ...this.premises.values(),
+                ...(livePremises?.values() ?? []),
+            ]) {
+                if (!kept.has(pe)) pe.detach()
+            }
+
+            this.argument = withOwnRespondsTo({ ...snapshot.argument })
+            this.checksumConfig = normalizeChecksumConfig(
+                snapshot.config?.checksumConfig
             )
-            this.premises.set(pe.getId(), pe)
-        }
-        this.conclusionPremiseId = snapshot.conclusionPremiseId
-        for (const pe of this.premises.values()) {
-            this.wirePremiseEngine(pe)
-        }
-        this.markDirty()
-        this.reactiveDirty = {
-            argument: true,
-            variables: true,
-            roles: true,
-            premiseIds: new Set(),
-            allPremises: true,
-        }
-        this.notifySubscribers()
+            this.positionConfig = snapshot.config?.positionConfig
+            // The same configuration the constructor gives a new store, so
+            // the result matches what `fromSnapshot` builds.
+            this.variables.resetFromSnapshot({
+                variables: snapshot.variables.variables,
+                config: {
+                    checksumConfig: this.checksumConfig,
+                    positionConfig: this.positionConfig,
+                    generateId: this.generateId,
+                },
+            })
+            this.expressionIndex.clear()
+            this.premises = new Map()
+            for (const premiseSnap of snapshot.premises) {
+                const existing = reused.get(premiseSnap.premise.id)
+                let pe: PremiseEngine<TArg, TPremise, TExpr, TVar>
+                if (existing) {
+                    existing.resetFromSnapshot(
+                        premiseSnap,
+                        this.argument,
+                        this.variables,
+                        this.expressionIndex
+                    )
+                    pe = existing
+                } else {
+                    pe = PremiseEngine.fromSnapshot<
+                        TArg,
+                        TPremise,
+                        TExpr,
+                        TVar
+                    >(
+                        premiseSnap,
+                        this.argument,
+                        this.variables,
+                        this.expressionIndex
+                    )
+                }
+                this.premises.set(pe.getId(), pe)
+            }
+            this.conclusionPremiseId = snapshot.conclusionPremiseId
+            for (const pe of this.premises.values()) {
+                this.wirePremiseEngine(pe)
+            }
+            this.markDirty()
+            if (observed) {
+                this.cachedReactiveSnapshot = observed.cachedReactiveSnapshot
+                this.reactiveDirty = {
+                    ...observed.reactiveDirty,
+                    premiseIds: new Set(observed.reactiveDirty.premiseIds),
+                }
+                if (this.deliveries === observed.deliveries) {
+                    this.notificationOwed = observed.notificationOwed
+                    return
+                }
+            } else {
+                this.reactiveDirty = {
+                    argument: true,
+                    variables: true,
+                    roles: true,
+                    premiseIds: new Set(),
+                    allPremises: true,
+                }
+            }
+            this.notifySubscribers()
+        })
     }
 
     public getCollectionChecksum(
@@ -3364,8 +3521,8 @@ export class ArgumentEngine<
      * The state the claim/variable functions under `argument/` read, as a
      * plain object built per call (accessor properties on such a context
      * slowed evaluation measurably in the premise engine). The fields are read
-     * once per call; only a rollback replaces the variable manager, and
-     * nothing this library calls rolls back during a read.
+     * once per call. Nothing replaces the variable manager: a rollback
+     * resets it in place.
      */
     private asClaimVariableContext(): TClaimVariableContext<TVar, TClaim> {
         return {

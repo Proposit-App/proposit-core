@@ -93,9 +93,11 @@ In v1.0 this method's checks have been folded into the four-tier grammar — der
 
 Removes a premise and clears its role assignments. When the removed premise was the conclusion of a standard argument, the remaining premise with the lowest id becomes the conclusion; a [response](#response-arguments) promotes nothing. Also cascade-deletes any premise-bound variables targeting the removed premise (which in turn cascade-deletes their referencing expressions). Returns the removed premise data. The changeset lists the premise, its own expressions, and everything the cascade removed or changed.
 
+The removed premise's `PremiseEngine` is [detached](#detached--boolean): a caller still holding it can read it as it was when it was removed, but every edit through it throws, and it no longer reads the argument's later variables. If the removal itself fails and is undone, the same object comes back, still attached.
+
 ---
 
-### `getPremise(premiseId)` → `PremiseManager | undefined`
+### `getPremise(premiseId)` → `PremiseEngine | undefined`
 
 Returns the `PremiseEngine` for the given ID, or `undefined`.
 
@@ -107,7 +109,7 @@ Returns `true` if a premise with the given ID exists.
 
 ---
 
-### `listPremises()` → `PremiseManager[]`
+### `listPremises()` → `PremiseEngine[]`
 
 Returns all premises sorted by ID.
 
@@ -288,13 +290,13 @@ Removes the conclusion role assignment.
 
 ---
 
-### `getConclusionPremise()` → `PremiseManager | undefined`
+### `getConclusionPremise()` → `PremiseEngine | undefined`
 
 Returns the conclusion `PremiseEngine`, if one has been set.
 
 ---
 
-### `listSupportingPremises()` → `PremiseManager[]`
+### `listSupportingPremises()` → `PremiseEngine[]`
 
 Returns all supporting premises, sorted by ID. What counts as supporting depends on the kind of argument:
 
@@ -559,11 +561,17 @@ Runs the four-tier grammar validator and returns every violation from the Struct
 
 Runs a comprehensive invariant validation sweep on the entire argument. Delegates to `VariableManager.validate()` and each `PremiseEngine.validate()` (which delegates to `ExpressionManager.validate()`), then checks argument-level invariants: schema conformance, argument ownership on all entities, claim-bound variable references, internal premise-bound variable references, circularity detection, conclusion premise existence, checksum consistency, and the response invariants (`ARG_RESPONDS_TO_ITSELF`, `ARG_EXPRESSION_BINDING_OUTSIDE_RESPONSE`, `VAR_BINDING_AMBIGUOUS`; see [Response arguments](#response-arguments)). Returns `{ ok: boolean, violations: TInvariantViolation[] }`. Called automatically after every mutation via the `withValidation` bracket — can also be called explicitly at any time.
 
+When a mutation fails — this check reports a violation, or the mutation throws any error, including an `InvariantViolationError` from a nested mutation — the whole mutation is undone and the engine is back to exactly the state it had before it. Premise objects callers hold stay the engine's own, as for [`rollback`](#rollbacksnapshot--void). Subscribers are notified about the undo only if they were notified during the failed mutation, and each undo decides this on its own: when a nested mutation fails after notifying and the mutation around it is undone too, subscribers are notified for each undo. A refused mutation that changed nothing notifies no one, and `getSnapshot()` keeps returning the same object. The same holds for a failed edit made directly on a `PremiseEngine`: the premise, its expression index entries and its checksums are put back, and if the attempt had already notified subscribers they are notified again.
+
 ---
 
 ### `rollback(snapshot)` → `void`
 
-Restores the engine's internal state in place from a previously captured snapshot. Validates the restored state at the Structural tier; if Structural validation fails, the pre-rollback state is restored and `InvariantViolationError` is thrown. Equivalent to reconstructing via `fromSnapshot` but mutates the existing instance (preserving references held by callers).
+Restores the engine's internal state in place from a previously captured snapshot. Validates the restored state at the Structural tier; if Structural validation fails, the pre-rollback state is restored, subscribers are not notified, and `InvariantViolationError` is thrown. A snapshot that fails to load partway (for example, two variables with the same symbol) is handled the same way: the pre-rollback state is restored, no one is notified, and the loading error is rethrown. The result equals what `fromSnapshot` builds from the same snapshot — the same `snapshot()`, checksums and `getSnapshot()` — but the existing instance is changed rather than replaced.
+
+In place means the objects the engine already holds are reset rather than rebuilt: its variable store, its expression index, and the `PremiseEngine` of every premise the snapshot contains. A premise object a caller obtained before the rollback is still what `getPremise` returns afterwards, shows the restored state, and edits through it reach the engine. A premise object whose premise the snapshot does not contain is [detached](#detached--boolean). On success subscribers are notified once, after the engine is fully restored.
+
+One case gives a new object: take a snapshot, remove a premise with `removePremise`, then `rollback` to the snapshot. The removed premise's object was detached when it was removed, so the rollback builds a new `PremiseEngine` for it; call `getPremise` again rather than reusing the old one. (A failed mutation that removes a premise is different: undoing it brings back the original object.)
 
 ---
 
@@ -1347,6 +1355,12 @@ Returns the premise's stored `type`: `"freeform"` or `"derivation"`. Whether the
 ### `getId()` → `string`
 
 Returns this premise's ID.
+
+---
+
+### `detached` → `boolean`
+
+Read-only. `true` once this premise is no longer part of its argument — it was removed with `removePremise`, or a rollback restored a state without it. A detached premise keeps answering reads as it was when it left (its expressions, its data, its variables at that moment), but every edit through it throws an `Error` saying so, and it no longer follows the argument's later changes. `false` for every premise the argument holds and for a premise engine built on its own.
 
 ---
 

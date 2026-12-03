@@ -25,7 +25,7 @@ console.log(reloaded.arguments.get("arg-1")?.listPremiseIds())
 ```
 
 - `ArgumentEngine.fromSnapshot(snapshot, claimLookup, checksumVerification?, generateId?)` rebuilds one argument. Pass `"strict"` to verify the stored checksums, or `"ignore"` to skip that.
-- `engine.rollback(snapshot)` restores in place, so existing references to the engine stay valid.
+- `engine.rollback(snapshot)` restores in place, so existing references to the engine, and to each premise the snapshot contains, stay valid and show the restored state. A premise object whose premise the snapshot lacks is detached (see [building-arguments.md](building-arguments.md#premises)). A premise removed with `removePremise` after the snapshot comes back as a new object; get it again with `getPremise`.
 - `PropositCore.snapshot()` holds every library: `claims`, `citations`, `axioms`, `origins`, `forks` and `arguments`. Snapshots survive a JSON round trip.
 - Each library also has its own `snapshot()` and `fromSnapshot()`.
 - Loading accepts any Structural state. Check the other tiers afterwards with `validate(tier)` (see [grammar.md](grammar.md)).

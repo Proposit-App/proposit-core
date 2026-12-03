@@ -255,14 +255,29 @@ export class VariableManager<
         }
     }
 
+    /**
+     * Replaces this store's variables and configuration with a snapshot's,
+     * leaving it exactly as `fromSnapshot` would build a new one. An argument
+     * engine uses it to roll back without replacing the store its premises
+     * share.
+     *
+     * @internal
+     */
+    public resetFromSnapshot(snapshot: TVariableManagerSnapshot<TVar>): void {
+        this.variables = new Map()
+        this.variablesBySymbol = new Map()
+        this.config = snapshot.config
+        for (const v of snapshot.variables) {
+            this.addVariable(v)
+        }
+    }
+
     /** Creates a new VariableManager from a previously captured snapshot. */
     public static fromSnapshot<
         TVar extends TCorePropositionalVariable = TCorePropositionalVariable,
     >(snapshot: TVariableManagerSnapshot<TVar>): VariableManager<TVar> {
         const vm = new VariableManager<TVar>(snapshot.config)
-        for (const v of snapshot.variables) {
-            vm.addVariable(v)
-        }
+        vm.resetFromSnapshot(snapshot)
         return vm
     }
 }
