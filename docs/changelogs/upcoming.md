@@ -27,8 +27,13 @@
   premise's current value, in the main loop, with what accepted steps write
   into it. A value seeded on the variable itself is dropped. Before, the
   closure never read the premise. Such a variable has a provenance entry only
-  when a step wrote into it. `excludedPremiseIds` stops a premise's steps from
-  inferring; a variable bound to the premise still reads its value.
+  when a step wrote into it. A variable bound to a premise in
+  `excludedPremiseIds` takes nothing from that premise, only what accepted
+  steps write into it.
+- `evaluateArgument` passes only the struck premises as `excludedPremiseIds`.
+  When a contradictory premise set suppresses inference, it runs the closure
+  with no operator decisions instead of excluding every premise, so variables
+  bound to premises that are not struck keep their values.
 - `evaluateArgument` evaluates premises, and the attribution counterfactual,
   with the closure's values rather than `createPremiseBoundResolver`, which is
   now used only by the satisfiability search. `assignment.variables` on the

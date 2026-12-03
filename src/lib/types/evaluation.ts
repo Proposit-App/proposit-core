@@ -253,7 +253,8 @@ export interface TCoreArgumentEvaluationResult {
      * and still present in `supportingPremises` / `constraintPremises`, so a
      * consumer can render them crossed out — they are simply excluded from the
      * aggregates, from constraint propagation, and from the satisfiability
-     * search.
+     * search. A variable bound to a struck premise takes no value from it,
+     * except in the satisfiability search.
      *
      * The conclusion premise and derivation premises are never struck.
      */
@@ -563,8 +564,12 @@ export interface TCoreVariableProvenance {
 /** Options for `propagateOperatorConstraints`. */
 export interface TCorePropagationOptions {
     /**
-     * Premise IDs whose accepted steps infer nothing. A variable bound to one
-     * of them still reads its value.
+     * Premise IDs that contribute nothing, such as the premises the reader
+     * rejected. Their accepted steps infer nothing, and a variable bound to
+     * one of them takes no value from it, only what accepted steps in other
+     * premises conclude for that variable. To stop all inference while bound
+     * variables keep reading their premises, pass no accepted operators
+     * instead of excluding every premise.
      */
     excludedPremiseIds?: ReadonlySet<string>
     /**

@@ -1561,6 +1561,166 @@ describe("a right side bound to a premise", () => {
     })
 })
 
+describe("a variable bound to a rejected premise", () => {
+    /** Every premise accepted except the first, which is rejected. */
+    const rejectFirst = (built: TBuiltArgument): TDecisions => ({
+        ...acceptEverything(built),
+        ...wholePremise(built, [built.premiseIds[0]], "rejected"),
+    })
+    /** `p0` is `X → Y` and `V` is bound to it; the rest is given. */
+    const build = (conclusion: TNode, ...premises: TNode[]) =>
+        buildArgument({
+            conclusion,
+            premises: [implies(v("X"), v("Y")), ...premises],
+            premiseBoundVariables: [{ name: "V", premise: 0 }],
+        })
+    const settledValue = (
+        built: TBuiltArgument,
+        result: TCoreArgumentEvaluationResult,
+        name: string
+    ) => result.assignment?.variables[built.variableId(name)] ?? null
+    const unknown = {
+        conclusionTrue: null,
+        assertedByReader: false,
+        reachedWithoutAssertion: false,
+        contested: [],
+    }
+
+    it("takes nothing from it, so a conditional on it proves nothing", () => {
+        const built = build(v("B"), implies(v("V"), v("B")))
+        const reader = { X: true, Y: true }
+        const result = evaluate(built, reader, rejectFirst(built))
+        expect(result.struckPremiseIds).toEqual([built.premiseIds[0]])
+        expect(outcome(built, result)).toEqual(unknown)
+        expect(settledValue(built, result, "V")).toBeNull()
+
+        // The same argument with the premise accepted does reach `B`.
+        expect(outcome(built, evaluate(built, reader))).toEqual({
+            conclusionTrue: true,
+            assertedByReader: false,
+            reachedWithoutAssertion: true,
+            contested: [],
+        })
+    })
+
+    it("passes nothing on to a variable bound to a premise that names it", () => {
+        // `W` stands for `V ∧ D`, which is not rejected.
+        const built = buildArgument({
+            conclusion: v("B"),
+            premises: [
+                implies(v("X"), v("Y")),
+                and(v("V"), v("D")),
+                implies(v("W"), v("B")),
+            ],
+            premiseBoundVariables: [
+                { name: "V", premise: 0 },
+                { name: "W", premise: 1 },
+            ],
+        })
+        const result = evaluate(
+            built,
+            { X: true, Y: true, D: true },
+            rejectFirst(built)
+        )
+        expect(outcome(built, result)).toEqual(unknown)
+        expect(settledValue(built, result, "W")).toBeNull()
+    })
+
+    it("still takes what an accepted step concludes for it", () => {
+        const built = build(
+            v("B"),
+            implies(v("A"), v("V")),
+            implies(v("V"), v("B"))
+        )
+        // Unrejected, the false premise would decide `V` and stop the chain.
+        const readers: TReader[] = [
+            { A: true, X: true, Y: false },
+            { A: true, X: true, Y: true },
+            { A: true },
+        ]
+        for (const reader of readers) {
+            const result = evaluate(built, reader, rejectFirst(built))
+            expect(outcome(built, result)).toEqual({
+                conclusionTrue: true,
+                assertedByReader: false,
+                reachedWithoutAssertion: true,
+                contested: [],
+            })
+            expect(settledValue(built, result, "V")).toBe(true)
+            expect(result.acceptanceConflicts).toEqual([])
+        }
+    })
+
+    it("reads the same in premise evaluation and in attribution", () => {
+        const built = build(v("Z"), or(v("V"), v("D")))
+        built.engine.setConclusionPremise(built.premiseIds[1])
+        const rejected = wholePremise(built, [built.premiseIds[0]], "rejected")
+        const reader = { X: true, Y: true }
+        expect(outcome(built, evaluate(built, reader, rejected))).toEqual(
+            unknown
+        )
+        // Attribution withholds `D`, and `V` must not stand in for it.
+        const asserted = evaluate(built, { ...reader, D: true }, rejected)
+        expect(outcome(built, asserted)).toEqual({
+            conclusionTrue: true,
+            assertedByReader: true,
+            reachedWithoutAssertion: false,
+            contested: [],
+        })
+    })
+
+    it("reads the same in the conflict and unresolved checks", () => {
+        // With `V` unknown, `V → B` with `B` false only needs `V` to be false.
+        const built = build(v("B"), implies(v("V"), v("B")))
+        const result = evaluate(
+            built,
+            { X: true, Y: true, B: false },
+            rejectFirst(built)
+        )
+        expect(result.acceptanceConflicts).toEqual([])
+        expect(result.unresolvedAcceptances).toEqual([
+            {
+                premiseId: built.premiseIds[1],
+                expressionId: childOf(
+                    built,
+                    built.premiseIds[1],
+                    built.rootIds[1]
+                ),
+                variableIds: [built.variableId("V")],
+                neededValue: false,
+            },
+        ])
+    })
+
+    it("takes nothing from it when contradictory premises stop inference", () => {
+        // `W` stands for `C`, which is not rejected and is still read.
+        const built = buildArgument({
+            conclusion: v("Z"),
+            premises: [
+                implies(v("X"), v("Y")),
+                v("C"),
+                v("Q"),
+                not(v("Q")),
+                and(v("V"), v("W")),
+            ],
+            premiseBoundVariables: [
+                { name: "V", premise: 0 },
+                { name: "W", premise: 1 },
+            ],
+        })
+        built.engine.setConclusionPremise(built.premiseIds[4])
+        const result = evaluate(
+            built,
+            { X: true, Y: true, C: true },
+            rejectFirst(built)
+        )
+        expect(result.premiseSetSatisfiable).toBe(false)
+        expect(settledValue(built, result, "V")).toBeNull()
+        expect(settledValue(built, result, "W")).toBe(true)
+        expect(result.conclusionTrue).toBeNull()
+    })
+})
+
 describe("the closure gives one answer whatever the order", () => {
     /** Everything a result says, keyed by claim name and premise position. */
     function namedSummary(
@@ -1672,6 +1832,8 @@ describe("the closure gives one answer whatever the order", () => {
          * because a variable is bound to them.
          */
         boundPremises?: number
+        /** Reject the first premise as a whole instead of accepting it. */
+        rejectFirst?: boolean
     }[] = [
         ...readerConflictInputs,
         {
@@ -1746,9 +1908,41 @@ describe("the closure gives one answer whatever the order", () => {
             reader,
             boundPremises: 2,
         })),
+        {
+            name: "a step concluding a variable bound to a rejected premise",
+            input: {
+                conclusion: v("B"),
+                premises: [
+                    implies(v("X"), v("Y")),
+                    and(v("V"), v("E")),
+                    implies(v("W"), v("B")),
+                    implies(v("V"), v("E")),
+                    implies(v("A"), v("V")),
+                ],
+                premiseBoundVariables: [
+                    { name: "V", premise: 0 },
+                    { name: "W", premise: 1 },
+                ],
+            },
+            reader: { A: true, X: true, Y: false },
+            boundPremises: 2,
+            rejectFirst: true,
+        },
     ]
 
-    for (const { name, input, reader, boundPremises = 0 } of inputs) {
+    for (const {
+        name,
+        input,
+        reader,
+        boundPremises = 0,
+        rejectFirst = false,
+    } of inputs) {
+        const decide = (built: TBuiltArgument): TDecisions => ({
+            ...acceptEverything(built),
+            ...(rejectFirst
+                ? wholePremise(built, [built.premiseIds[0]], "rejected")
+                : {}),
+        })
         it(name, () => {
             const premises = input.premises ?? []
             const labels = premises.map((_, index) => `p${index}`)
@@ -1756,7 +1950,11 @@ describe("the closure gives one answer whatever the order", () => {
             for (let run = 0; run < 300; run++) {
                 const built = buildArgument(input)
                 summaries.add(
-                    namedSummary(built, evaluate(built, reader), labels)
+                    namedSummary(
+                        built,
+                        evaluate(built, reader, decide(built)),
+                        labels
+                    )
                 )
             }
             const reverse = <T>(items: readonly T[]): T[] => [
@@ -1770,7 +1968,7 @@ describe("the closure gives one answer whatever the order", () => {
             summaries.add(
                 namedSummary(
                     reversed,
-                    evaluate(reversed, reader),
+                    evaluate(reversed, reader, decide(reversed)),
                     reverse(labels)
                 )
             )

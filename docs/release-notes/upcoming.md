@@ -40,28 +40,35 @@
       value, and an `A → V` that disagrees is listed in `acceptanceConflicts`
       as `acceptedPremiseFalse`. The premises themselves now read the same
       value for `V` as inference does, and a value you set on `V` itself is
-      ignored everywhere. See the last three rows of the table below.
+      ignored everywhere. See the last four rows of the table below.
+    - **A variable bound to a premise the reader rejected takes nothing from
+      that premise.** It has only the value accepted conditionals conclude for
+      it. Before, the premises still read the rejected premise's value through
+      the variable, so a rejected premise could help prove the conclusion.
 
-    Rejecting a step is unchanged: it strikes the whole premise, the conclusion
-    premise and derivation premises are never struck, and struck premises stay
-    out of the contradiction check.
+    Otherwise rejecting a step is unchanged: it strikes the whole premise, the
+    conclusion premise and derivation premises are never struck, and struck
+    premises are not among those the contradiction check tests. That check
+    still reads a struck premise's value where another premise names a variable
+    bound to it.
 
     Before and after, with every operator in each premise accepted, which is
     what accepting a whole premise does. If you accept only root operators,
     you will see fewer changes. Each result is `conclusionTrue` /
     `assertedByReader` / `reachedWithoutAssertion` / `contestedVariableIds`:
 
-    | Input                                                                       | Before                               | After                                                                       |
-    | --------------------------------------------------------------------------- | ------------------------------------ | --------------------------------------------------------------------------- |
-    | conclusion `Q ∧ R` accepted, nothing set                                    | `true` / no / yes / none             | `null` / no / no / none                                                     |
-    | conclusion `B`, premise `A → B`, reader `A` true and `B` false              | `"contested"` / yes / yes / `A`, `B` | `false` / yes / yes / none, and an `assignmentContradicted` entry for `B`   |
-    | conclusion `B`, premise `A → B` **rejected**, reader `A` and `B` true       | `true` / yes / no / none             | unchanged                                                                   |
-    | conclusion `C`, premise `(A ∧ B) → C`, nothing set                          | `true` / no / yes / none             | `null` / no / no / none                                                     |
-    | conclusion `A`, premise `A → B`, reader `B` false                           | `false` / no / no / none             | `null` / no / no / none, and an `unresolvedAcceptances` entry for `A`       |
-    | conclusion `B`, premise `(A ∧ C) → B`, reader `B` false                     | `"contested"` / yes / yes / `B`      | `false` / yes / no / none, and an `unresolvedAcceptances` entry for `A ∧ C` |
-    | conclusion `B`, premises `C` and `V → B`, `V` bound to `C`, reader `C` true | `null` / no / no / none              | `true` / no / yes / none (`B` inferred from `V`)                            |
-    | as above plus premise `A → V`, reader `A` true and `C` unknown              | `true` / no / yes / none             | unchanged                                                                   |
-    | as above, reader `A` true and `C` false                                     | `true` / no / yes / none             | `null` / no / no / none, and an `acceptedPremiseFalse` entry for `A → V`    |
+    | Input                                                                          | Before                               | After                                                                       |
+    | ------------------------------------------------------------------------------ | ------------------------------------ | --------------------------------------------------------------------------- |
+    | conclusion `Q ∧ R` accepted, nothing set                                       | `true` / no / yes / none             | `null` / no / no / none                                                     |
+    | conclusion `B`, premise `A → B`, reader `A` true and `B` false                 | `"contested"` / yes / yes / `A`, `B` | `false` / yes / yes / none, and an `assignmentContradicted` entry for `B`   |
+    | conclusion `B`, premise `A → B` **rejected**, reader `A` and `B` true          | `true` / yes / no / none             | unchanged                                                                   |
+    | conclusion `C`, premise `(A ∧ B) → C`, nothing set                             | `true` / no / yes / none             | `null` / no / no / none                                                     |
+    | conclusion `A`, premise `A → B`, reader `B` false                              | `false` / no / no / none             | `null` / no / no / none, and an `unresolvedAcceptances` entry for `A`       |
+    | conclusion `B`, premise `(A ∧ C) → B`, reader `B` false                        | `"contested"` / yes / yes / `B`      | `false` / yes / no / none, and an `unresolvedAcceptances` entry for `A ∧ C` |
+    | conclusion `B`, premises `C` and `V → B`, `V` bound to `C`, reader `C` true    | `null` / no / no / none              | `true` / no / yes / none (`B` inferred from `V`)                            |
+    | as above plus premise `A → V`, reader `A` true and `C` unknown                 | `true` / no / yes / none             | unchanged                                                                   |
+    | as above, reader `A` true and `C` false                                        | `true` / no / yes / none             | `null` / no / no / none, and an `acceptedPremiseFalse` entry for `A → V`    |
+    | conclusion `V ∨ D`, `V` bound to `X → Y` **rejected**, reader `X` and `Y` true | `true` / no / yes / none             | `null` / no / no / none                                                     |
 
     **If you store or show results:**
     - If you recompute stored decisions when they are viewed, readers will see

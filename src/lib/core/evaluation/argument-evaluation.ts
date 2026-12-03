@@ -529,15 +529,20 @@ export function evaluateArgument(
                           options?.forcedTrueVariableIds,
                   })
 
-        // Contradicting premises license nothing: exclude every premise from
-        // the closure so the reader is shown only what they asserted.
+        // Contradicting premises license nothing: run the closure with no
+        // accepted step, so the reader is shown only what they asserted. The
+        // excluded premises stay the struck ones, because a variable bound to
+        // any other premise still takes that premise's value.
         const derivationSuppressed = premiseSetSatisfiable === false
-        const closureExclusions = derivationSuppressed
-            ? new Set(ctx.listPremises().map((pm) => pm.getId()))
-            : struckIds
-        const propagation = closeUnderAcceptedOperators(ctx, assignment, {
-            excludedPremiseIds: closureExclusions,
-        })
+        const closureAssignment: TCoreExpressionAssignment =
+            derivationSuppressed
+                ? { variables: assignment.variables, operatorAssignments: {} }
+                : assignment
+        const propagation = closeUnderAcceptedOperators(
+            ctx,
+            closureAssignment,
+            { excludedPremiseIds: struckIds }
+        )
         const propagatedAssignment: TCoreResolvedAssignment = {
             variables: propagation.variables,
             operatorAssignments: assignment.operatorAssignments,
@@ -716,8 +721,8 @@ export function evaluateArgument(
                     delete reduced[variableId]
                 return reduced
             }
-            return closeUnderAcceptedOperators(ctx, assignment, {
-                excludedPremiseIds: closureExclusions,
+            return closeUnderAcceptedOperators(ctx, closureAssignment, {
+                excludedPremiseIds: struckIds,
                 withheldVariableIds,
             }).variables
         }
