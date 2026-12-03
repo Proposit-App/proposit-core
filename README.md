@@ -908,7 +908,7 @@ In v1.0 the engine no longer throws on non-`not` operators placed as direct chil
 | Setting a derivation premise's root operator to `and`/`or`/`not`/`formula`          | Throws — S-14 (`DERIVATION_ROOT_OPERATOR_INVALID`)     |
 | `ensureClaimBoundVariable(claimId)` when the claim is not in the library            | Throws — `CLAIM_NOT_FOUND`                             |
 | Restoring a pre-v0.11 snapshot whose premises lack the `type` field                 | Throws — `LEGACY_PREMISE_MISSING_TYPE`                 |
-| Editing a premise object after its premise left the argument (`detached` is `true`) | Throws — the premise can no longer be changed          |
+| Editing a premise object after its premise left the argument (`detached` is `true`) | Throws `DetachedPremiseError`                          |
 
 In v1.0 there is no `ManagedDerivationPremiseEngine` subclass — derivation-premise canonical shape is enforced via the Derivable-tier rules (D-1..D-6, surfaced through `validate('derivable')`) and the new Evaluable rule E-6 (claim-derivation pairing, cardinality ≤ 1). Mutations on derivation premises go through the regular `PremiseEngine` and never throw on Derivable issues — they surface via `validate(tier)` and can be cleaned up by AN (assistive mode) or repair primitives.
 

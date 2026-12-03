@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 import {
     ArgumentEngine,
+    DetachedPremiseError,
     PremiseEngine,
     ClaimLibrary,
 } from "../../src/lib/index"
@@ -698,10 +699,27 @@ describe("PremiseEngine — detached", () => {
             ["loadExpressions", () => pe.loadExpressions([])],
         ]
         for (const [name, edit] of edits) {
+            expect(edit, name).toThrow(DetachedPremiseError)
             expect(edit, name).toThrow(/detached property is true/)
             expect(pe.snapshot(), name).toEqual(before)
         }
         expect([...index.entries()]).toEqual(indexBefore)
+    })
+
+    it("the refusal names the premise", () => {
+        const { pe } = attachedPremise()
+        pe.detach()
+        let caught: unknown
+        try {
+            pe.setExtras({})
+        } catch (error) {
+            caught = error
+        }
+        expect(caught).toBeInstanceOf(DetachedPremiseError)
+        expect(caught).toMatchObject({
+            name: "DetachedPremiseError",
+            premiseId: "p1",
+        })
     })
 
     it("a detached premise keeps answering reads", () => {

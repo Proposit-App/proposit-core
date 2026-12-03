@@ -37,10 +37,11 @@ import type { TPremiseEngineSnapshot } from "../premise-engine.js"
 /**
  * Single-premise expression tree mutations.
  *
- * Every method here throws when the premise is detached (see
- * `TPremiseIdentity.detached`). A mutation that throws for any reason is
- * undone completely: the premise, its checksums and the argument's
- * expression index are left as they were before the call.
+ * Every method here throws `DetachedPremiseError` when the premise is
+ * detached (see `TPremiseIdentity.detached`). A mutation that throws for any
+ * reason is undone completely: the argument is left as it was before the
+ * call, including the premises normalization changed and anything a
+ * subscriber changed in the argument while the mutation ran.
  */
 export interface TExpressionMutations<
     TArg extends TCoreArgument = TCoreArgument,
@@ -553,8 +554,8 @@ export interface TPremiseIdentity<
     /**
      * True once the premise this object stands for has been removed from
      * the argument that held it, by `removePremise` or by a rollback to a
-     * state without it. A detached premise throws on every edit, naming
-     * this property; its reads keep describing the premise as it was when
+     * state without it. A detached premise throws
+     * `DetachedPremiseError` on every edit; its reads keep describing the premise as it was when
      * it left. A premise kept by a rollback, or restored by a failed edit's
      * rollback, is not detached, and neither is a premise engine built on
      * its own.
@@ -579,7 +580,7 @@ export interface TPremiseIdentity<
      *
      * @param extras - The new extras record.
      * @returns The new extras record and a changeset with the modified premise.
-     * @throws {Error} If the premise is detached.
+     * @throws {DetachedPremiseError} If the premise is detached.
      */
     setExtras(
         extras: Record<string, unknown>
@@ -589,7 +590,7 @@ export interface TPremiseIdentity<
      *
      * @param updates - Key-value pairs to merge into the current extras.
      * @returns The merged extras record and a changeset with the modified premise.
-     * @throws {Error} If the premise is detached.
+     * @throws {DetachedPremiseError} If the premise is detached.
      */
     updateExtras(
         updates: Record<string, unknown>

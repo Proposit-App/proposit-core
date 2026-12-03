@@ -106,7 +106,9 @@
   drops the expression index and all six callbacks, and sets the flag; it is
   idempotent. A private `assertAttached()` runs first in `withValidation`
   (ahead of the nested-call shortcut) and in `loadExpressions`, so every
-  edit throws on a detached premise. Tests: `test/core/snapshots.test.ts`
+  edit throws on a detached premise: the new exported
+  `DetachedPremiseError` (`src/lib/core/detached-premise-error.ts`), with a
+  `premiseId`. Tests: `test/core/snapshots.test.ts`
   ("PremiseEngine — detached").
 - `@internal` `VariableManager.resetFromSnapshot` and
   `PremiseEngine.resetFromSnapshot`, which reset an existing object from a
@@ -125,15 +127,49 @@
   so an edit that removed or re-created a premise restores the caller's
   object. The variable store is now reset with the configuration the
   constructor gives it, so the restored `snapshot()` equals the one
-  `fromSnapshot` builds. Its `generateId` is the snapshot's own where the
-  snapshot carries one, as each premise's is; only a snapshot without one
-  (for example one that went through JSON) gets the engine's. Tests: new `test/core/rollback.test.ts`.
+  `fromSnapshot` builds. Each premise generates ids with the snapshot's own
+  `generateId` where the snapshot carries one, and otherwise (for example
+  after JSON) with the engine's. The variable store, which never generates
+  ids, reports the snapshot's own or none
+  (`ArgumentEngine.restoredVariableConfig`, shared with `fromSnapshot`,
+  which used to report the engine's for a snapshot without one). Tests: new
+  `test/core/rollback.test.ts`.
 - `ArgumentEngine.removePremise` detaches the removed `PremiseEngine`;
   editing it used to succeed and leave `expressionIndex` naming a premise
   the argument no longer held.
 - `ArgumentEngine.withValidation` and `PremiseEngine.withValidation` undo on
   every error, including an `InvariantViolationError` from a nested edit;
   both had rethrown that one without restoring.
+- A failed premise edit, and a failed `ArgumentEngine.normalize()`, put back
+  everything that changed in the argument while they ran. The new private
+  `ArgumentEngine.undoingOnError` runs every edit and keeps how to undo each
+  change made inside it (`undos`), in order; on failure it undoes them latest
+  first, with notifications held, so subscribers are notified once. An edit
+  to a premise already copied that premise, and an edit to the argument the
+  whole argument, so those copies are kept rather than new ones made. After
+  the first whole-argument copy nothing more is kept. `withValidation`,
+  `rollback`, `setExtras`, `ensureClaimBoundVariable` and
+  `patchExpressionAppFields` run through it too, so the last three are now
+  undone when a subscriber throws. They copy nothing: each puts back the one
+  thing it changed, then what subscribers could see
+  (`restoreObservableState`, shared with `rollbackInternal`).
+- `PremiseEngine.patchAndMarkExpression` stores a patched copy of the
+  expression (`replaceExpression`, also new on `ExpressionManager`) instead
+  of changing the stored object, which snapshots and the copies kept for
+  undoing share.
+- `notifySubscribers` gives listeners' edits undos of their own, and a premise
+  edit made by a listener while that premise is being edited now copies it
+  (`PremiseEngine.withValidation`, `coversPremise`), so it is undone when it
+  fails even if the listener catches the error, and also when listeners had
+  already changed that premise (`listenerUndos`). A failed nested edit also no
+  longer leaves its entries in the changeset of the normalization it
+  interrupted.
+- `PremiseEngine.withValidation` hands its edit and its undo to the argument
+  through the new `@internal` `setEditScope`, and now also undoes when the
+  check after the edit throws rather than reporting violations. Tests:
+  `test/core/rollback.test.ts` ("a failed premise edit restores the other
+  premises", "ArgumentEngine setExtras", "ArgumentEngine
+  ensureClaimBoundVariable", "ArgumentEngine patchExpressionAppFields").
 - `PremiseEngine.restoreFromPremiseSnapshot` now calls `markDirty()`, so a
   failed premise edit no longer leaves cached checksums describing the
   refused state.

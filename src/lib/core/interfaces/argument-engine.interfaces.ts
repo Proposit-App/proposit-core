@@ -576,12 +576,14 @@ export interface TArgumentExpressionQueries<
      * This is the public API for consumers that need to attach app-level
      * metadata (e.g. `creatorId`, `createdOn`) to expressions synthesized
      * by the engine's auto-normalization. It resolves the owning premise
-     * internally, applies the patch in place, and marks the expression
+     * internally, replaces the expression with a patched copy, and marks it
      * dirty — callers cannot patch without marking or mark without
-     * patching (atomic patch-and-mark). The argument then treats the patch
-     * as a change like any other: its cached checksums are recomputed on the
-     * next read, its reactive snapshot is rebuilt for that premise, and its
-     * subscribers are notified.
+     * patching (atomic patch-and-mark). An expression object read before the
+     * call keeps its old fields; read it again to see the new ones. The
+     * argument then treats the patch as a change like any other: its cached
+     * checksums are recomputed on the next read, its reactive snapshot is
+     * rebuilt for that premise, its subscribers are notified, and a patch
+     * that fails is undone.
      *
      * @param expressionId - The ID of the expression to patch.
      * @param fields - Fields to merge into the expression. A field whose
@@ -1062,6 +1064,8 @@ export interface TArgumentLifecycle<
      *
      * Bypasses `behavior`: cleanup runs regardless of whether the
      * engine is in `'assistive'` or `'permissive'` mode.
+     *
+     * If it throws, the argument is left as it was before the call.
      *
      * @since 1.0.0
      */

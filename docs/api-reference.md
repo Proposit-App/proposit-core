@@ -255,12 +255,14 @@ Returns the root expression from each premise that has one.
 Patches application-specific fields onto an expression across all premises,
 then marks the expression and its ancestors dirty so the next checksum flush
 recomputes from the patched values. Resolves the owning premise internally,
-applies the patch in place, and marks the expression dirty — callers cannot
-patch without marking (stale checksum) or mark without patching (no-op). The
-argument then treats the patch as a change like any other: its cached checksums
-are recomputed on the next read, its reactive snapshot (`getSnapshot`) is rebuilt
-for that premise, and its subscribers are notified. Throws if `expressionId` is
-unknown.
+replaces the expression with a patched copy, and marks it dirty — callers cannot
+patch without marking (stale checksum) or mark without patching (no-op). An
+expression object or `snapshot()` obtained before the call keeps its old fields;
+call `getExpression` again to see the new ones. The argument then treats the
+patch as a change like any other: its cached checksums are recomputed on the next
+read, its reactive snapshot (`getSnapshot`) is rebuilt for that premise, its
+subscribers are notified, and a patch that fails is undone. Throws if
+`expressionId` is unknown.
 
 A field whose value is `undefined` is **deleted** rather than assigned, so
 clearing one restores the shape and the checksum the entity had before it was
@@ -589,7 +591,7 @@ Runs the four-tier grammar validator and returns every violation from the Struct
 
 Runs a comprehensive invariant validation sweep on the entire argument. Delegates to `VariableManager.validate()` and each `PremiseEngine.validate()` (which delegates to `ExpressionManager.validate()`), then checks argument-level invariants: schema conformance, argument ownership on all entities, claim-bound variable references, internal premise-bound variable references, circularity detection, conclusion premise existence, checksum consistency, and the response invariants (`ARG_RESPONDS_TO_ITSELF`, `ARG_EXPRESSION_BINDING_OUTSIDE_RESPONSE`, `VAR_BINDING_AMBIGUOUS`; see [Response arguments](#response-arguments)). Returns `{ ok: boolean, violations: TInvariantViolation[] }`. Called automatically after every mutation via the `withValidation` bracket — can also be called explicitly at any time.
 
-When a mutation fails — this check reports a violation, or the mutation throws any error, including an `InvariantViolationError` from a nested mutation — the whole mutation is undone and the engine is back to exactly the state it had before it. Premise objects callers hold stay the engine's own, as for [`rollback`](#rollbacksnapshot--void). Subscribers are notified about the undo only if they were notified during the failed mutation, and each undo decides this on its own: when a nested mutation fails after notifying and the mutation around it is undone too, subscribers are notified for each undo. A refused mutation that changed nothing notifies no one, and `getSnapshot()` keeps returning the same object. The same holds for a failed edit made directly on a `PremiseEngine`: the premise, its expression index entries and its checksums are put back, and if the attempt had already notified subscribers they are notified again.
+When a mutation fails — this check reports a violation, or the mutation throws any error, including an `InvariantViolationError` from a nested mutation — the whole mutation is undone and the engine is back to exactly the state it had before it. Premise objects callers hold stay the engine's own, as for [`rollback`](#rollbacksnapshot--void). Subscribers are notified about the undo only if they were notified during the failed mutation, and each undo decides this on its own: when a nested mutation fails after notifying and the mutation around it is undone too, subscribers are notified for each undo. A refused mutation that changed nothing notifies no one, and `getSnapshot()` keeps returning the same object. The same holds for a failed edit made directly on a `PremiseEngine` and for a failed `normalize()`: the edited premise, every other premise that normalization changed, and everything a subscriber changed in the argument while the edit ran (its premises, variables, conclusion and extras) are put back. If the attempt had already notified subscribers, they are notified again once all of it is back. A subscriber that saves the changesets of its own edits should therefore expect the edit it was told about to fail and take them back. An edit that a subscriber makes during another edit, and that fails, is undone on its own: the other edit carries on from where it was, and its changeset does not include what was undone. The `behavior` setting is not part of this; a change to it stays.
 
 ---
 
@@ -597,7 +599,7 @@ When a mutation fails — this check reports a violation, or the mutation throws
 
 Restores the engine's internal state in place from a previously captured snapshot. Validates the restored state at the Structural tier; if Structural validation fails, the pre-rollback state is restored, subscribers are not notified, and `InvariantViolationError` is thrown. A snapshot that fails to load partway (for example, two variables with the same symbol) is handled the same way: the pre-rollback state is restored, no one is notified, and the loading error is rethrown. The result equals what `fromSnapshot` builds from the same snapshot — the same `snapshot()`, checksums and `getSnapshot()` — but the existing instance is changed rather than replaced.
 
-In place means the objects the engine already holds are reset rather than rebuilt: its variable store, its expression index, and the `PremiseEngine` of every premise the snapshot contains. A premise object a caller obtained before the rollback is still what `getPremise` returns afterwards, shows the restored state, and edits through it reach the engine. A premise object whose premise the snapshot does not contain is [detached](#detached--boolean). The variable store and the premises take the snapshot's own `generateId` where the snapshot carries one; a snapshot without one (for example, one that went through JSON) leaves them using the engine's. On success subscribers are notified once, after the engine is fully restored.
+In place means the objects the engine already holds are reset rather than rebuilt: its variable store, its expression index, and the `PremiseEngine` of every premise the snapshot contains. A premise object a caller obtained before the rollback is still what `getPremise` returns afterwards, shows the restored state, and edits through it reach the engine. A premise object whose premise the snapshot does not contain is [detached](#detached--boolean). The premises take the snapshot's own `generateId` where the snapshot carries one; a snapshot without one (for example, one that went through JSON) leaves them using the engine's. `snapshot()` then reports no `generateId` for what was restored, so two engines rolled back to the same JSON data give equal snapshots. On success subscribers are notified once, after the engine is fully restored. If a subscriber throws when it gets that notification, `rollback` throws the subscriber's error, but the rollback is not undone: the engine keeps the state of the snapshot.
 
 One case gives a new object: take a snapshot, remove a premise with `removePremise`, then `rollback` to the snapshot. The removed premise's object was detached when it was removed, so the rollback builds a new `PremiseEngine` for it; call `getPremise` again rather than reusing the old one. (A failed mutation that removes a premise is different: undoing it brings back the original object.)
 
@@ -1388,7 +1390,7 @@ Returns this premise's ID.
 
 ### `detached` → `boolean`
 
-Read-only. `true` once this premise is no longer part of its argument — it was removed with `removePremise`, or a rollback restored a state without it. A detached premise keeps answering reads as it was when it left (its expressions, its data, its variables at that moment), but every edit through it throws an `Error` saying so, and it no longer follows the argument's later changes. `false` for every premise the argument holds and for a premise engine built on its own.
+Read-only. `true` once this premise is no longer part of its argument — it was removed with `removePremise`, or a rollback restored a state without it. A detached premise keeps answering reads as it was when it left (its expressions, its data, its variables at that moment), but every edit through it throws a [`DetachedPremiseError`](#detachedpremiseerror), and it no longer follows the argument's later changes. `false` for every premise the argument holds and for a premise engine built on its own.
 
 ---
 
@@ -3199,6 +3201,10 @@ These codes are emitted as `TInvariantViolation.code` values by `ClaimLibrary`, 
 | `AXIOM_NOT_FOUND`                       | `ClaimAxiomLibrary.remove()`                                      | Calling `remove(id)` with an id that does not exist in the axiom library.                                                                                            |
 | `LEGACY_CLAIM_CITATION_SHAPE`           | `ClaimCitationLibrary.fromSnapshot` / `PropositCore.fromSnapshot` | Snapshot uses pre-v0.12 wrapper key (`claimCitations`) or per-entity legacy field names (`citingClaimId`/`sourceClaimId`). Run the v0.12 CLI migration.              |
 | `LEGACY_MISSING_AXIOM_SLOT`             | `PropositCore.fromSnapshot`                                       | Snapshot lacks an `axioms` slot (pre-v0.12 data). Run the v0.12 CLI migration.                                                                                       |
+
+### `DetachedPremiseError`
+
+Thrown by every edit made through a `PremiseEngine` whose [`detached`](#detached--boolean) property is `true`: its premise is no longer part of its argument. Nothing changes. Exposes `premiseId: string`.
 
 ### `InvalidArgumentStructureError`
 

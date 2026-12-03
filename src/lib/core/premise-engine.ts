@@ -36,6 +36,7 @@ import {
 } from "../checksum-config.js"
 import { ChangeCollector } from "./change-collector.js"
 import { computeHash, entityChecksum } from "./checksum.js"
+import { DetachedPremiseError } from "./detached-premise-error.js"
 import { InvariantViolationError } from "./invariant-violation-error.js"
 import type {
     TExpressionInput,
@@ -92,6 +93,20 @@ type TMutationFollowUp<
     ): TCoreChangeset<TExpr, TVar, TPremise, TArg> | undefined
 }["run"]
 
+/** How an argument undoes the failed edits of one of its premises. */
+type TEditScope = {
+    /**
+     * Runs `edit` and returns its result. If it throws, calls `undo`, which
+     * puts the premise back, and rethrows.
+     */
+    run<T>(undo: () => void, edit: () => T): T
+    /**
+     * Whether undoing the edit now running would put this premise back, so
+     * that an edit made as a part of it needs no undo of its own.
+     */
+    coversPremise(): boolean
+}
+
 export class PremiseEngine<
     TArg extends TCoreArgument = TCoreArgument,
     TPremise extends TCorePremise = TCorePremise,
@@ -132,6 +147,7 @@ export class PremiseEngine<
     private emptyBoundPremiseCheck?: (variableId: string) => boolean
     private variableIdsCallback?: () => Set<string>
     private argumentValidateCallback?: () => TInvariantValidationResult
+    private editScope?: TEditScope
     private insideValidation = false
     // How many times this premise has told its argument it changed; see
     // `announceMutation`.
@@ -177,8 +193,8 @@ export class PremiseEngine<
     /**
      * True once the premise this object stands for has been removed from
      * the argument that held it, by `removePremise` or by a rollback to a
-     * state without it. A detached premise refuses every edit with an
-     * error, and its reads keep describing the premise as it was when it
+     * state without it. A detached premise refuses every edit with a
+     * `DetachedPremiseError`, and its reads keep describing the premise as it was when it
      * left. A premise engine built on its own is never detached.
      */
     public get detached(): boolean {
@@ -204,14 +220,13 @@ export class PremiseEngine<
         this.emptyBoundPremiseCheck = undefined
         this.variableIdsCallback = undefined
         this.argumentValidateCallback = undefined
+        this.editScope = undefined
         this.removedFromArgument = true
     }
 
     private assertAttached(): void {
         if (this.removedFromArgument) {
-            throw new Error(
-                `Premise "${this.premise.id}" is no longer part of its argument (its detached property is true): it was removed and can no longer be changed.`
-            )
+            throw new DetachedPremiseError(this.premise.id)
         }
     }
 
@@ -231,6 +246,17 @@ export class PremiseEngine<
         callback: TMutationFollowUp<TExpr, TVar, TPremise, TArg> | undefined
     ): void {
         this.mutationFollowUp = callback
+    }
+
+    /**
+     * Sets what runs each edit and undoes it on failure. The owning
+     * `ArgumentEngine` uses it to undo, together with the edit, everything
+     * else that changed in the argument while it ran.
+     *
+     * @internal
+     */
+    public setEditScope(scope: TEditScope | undefined): void {
+        this.editScope = scope
     }
 
     private followUp(
@@ -319,14 +345,20 @@ export class PremiseEngine<
      * Runs an edit, then the argument's check (or this premise's own when it
      * has no argument). When the edit throws anything, or the check fails,
      * the premise is put back as it was before the edit and the error is
-     * rethrown. An error from a nested step, such as normalization editing
-     * another premise, is undone here too. If the attempt had already told
-     * the argument about a change, the argument is told again, so its
-     * subscribers see the change taken back.
+     * rethrown. A premise in an argument leaves that to the argument, which
+     * also puts back everything else that changed while the edit ran. If the
+     * attempt had already told the argument about a change, the argument is
+     * told again, so its subscribers see the change taken back.
+     *
+     * An edit that is a step of another edit to this premise is undone with
+     * it. One that a subscriber makes while this premise is being edited is
+     * not such a step: the subscriber may catch its failure, so it is undone
+     * on its own.
      */
     protected withValidation<T>(fn: () => T): T {
         this.assertAttached()
-        if (this.insideValidation) {
+        const alreadyInside = this.insideValidation
+        if (alreadyInside && (this.editScope?.coversPremise() ?? true)) {
             return fn()
         }
         const snap = this.premiseSnapshot()
@@ -337,24 +369,26 @@ export class PremiseEngine<
                 this.announceMutation()
             }
         }
-        this.insideValidation = true
-        try {
-            let result: T
+        const edit = (): T => {
+            this.insideValidation = true
             try {
-                result = fn()
-            } catch (e) {
-                undo()
-                throw e
+                const result = fn()
+                const validation =
+                    this.argumentValidateCallback?.() ?? this.validate()
+                if (!validation.ok) {
+                    throw new InvariantViolationError(validation.violations)
+                }
+                return result
+            } finally {
+                this.insideValidation = alreadyInside
             }
-            const validation =
-                this.argumentValidateCallback?.() ?? this.validate()
-            if (!validation.ok) {
-                undo()
-                throw new InvariantViolationError(validation.violations)
-            }
-            return result
-        } finally {
-            this.insideValidation = false
+        }
+        if (this.editScope) return this.editScope.run(undo, edit)
+        try {
+            return edit()
+        } catch (error) {
+            undo()
+            throw error
         }
     }
 
@@ -1358,16 +1392,19 @@ export class PremiseEngine<
     }
 
     /**
-     * Internal helper: mutates an expression in place and marks it dirty.
-     * Used by `ArgumentEngine.patchExpressionAppFields` to implement the
-     * atomic patch-and-mark contract without reaching into internals from
-     * outside the engine.
+     * Internal helper: replaces an expression with a patched copy and marks
+     * it dirty. The old object is left as it was, since copies kept for
+     * undoing an edit, and snapshots callers hold, share it. Used by
+     * `ArgumentEngine.patchExpressionAppFields` to implement the atomic
+     * patch-and-mark contract without reaching into internals from outside
+     * the engine.
      *
      * @internal
      */
     patchAndMarkExpression(expressionId: string, fields: Partial<TExpr>): void {
         const expr = this.expressions.getExpression(expressionId)
         if (expr) {
+            const patched: Record<string, unknown> = { ...expr }
             // An `undefined` value deletes the key rather than assigning it.
             // `Object.assign` would leave the key present holding `undefined`,
             // which is checksum-safe and JSON-safe on its own but makes
@@ -1375,13 +1412,23 @@ export class PremiseEngine<
             // `undefined` into `null` then flips a field from absent to
             // present, changing the entity's checksum. Clearing a field has to
             // restore the shape it had before it was set.
-            const target = expr as Record<string, unknown>
             for (const [key, value] of Object.entries(fields)) {
-                if (value === undefined) delete target[key]
-                else target[key] = value
+                if (value === undefined) delete patched[key]
+                else patched[key] = value
             }
+            this.replaceExpression(patched as TExpr)
         }
-        this.expressions.markExpressionDirty(expressionId)
+    }
+
+    /**
+     * Internal helper: stores `expression` in place of the one with its id
+     * and marks it dirty. Not for a change of its parent or position,
+     * which the child indexes also record.
+     *
+     * @internal
+     */
+    replaceExpression(expression: TExpr): void {
+        this.expressions.replaceExpression(expression)
         this.markDirty()
     }
 

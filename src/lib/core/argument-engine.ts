@@ -219,6 +219,15 @@ type TObservableState<
 }
 
 /**
+ * How to undo a series of changes, in the order they were made. The key is
+ * what the change was to: a premise engine, the argument engine itself for
+ * a change that copied the whole argument, or the argument's extras. Creating
+ * one variable and patching one expression use the undo itself as the key, so
+ * that each of them is kept.
+ */
+type TUndos = Map<object | "extras", () => void>
+
+/**
  * Refuses stored variables carrying more than one kind of reference — a
  * claim, a premise, an expression. Each load path restores one kind at a
  * time, so such a variable would otherwise be added twice and fail with a
@@ -302,6 +311,12 @@ export class ArgumentEngine<
     private normalizationChanges:
         | TCoreChangeset<TExpr, TVar, TPremise, TArg>
         | undefined
+    // How to undo what has changed so far during the edit now running, in the
+    // order it changed; undefined when none is. See `undoingOnError`.
+    private undos: TUndos | undefined
+    // The map `notifySubscribers` last gave the listeners it is calling. It
+    // is in `undos` while no edit of theirs is running.
+    private listenerUndos: TUndos | undefined
     private cachedPremisesCollectionChecksum: string | null | undefined
     private cachedVariablesCollectionChecksum: string | null | undefined
     private expressionIndex: Map<string, string>
@@ -430,6 +445,15 @@ export class ArgumentEngine<
             () => new Set(this.variables.toArray().map((v) => v.id))
         )
         this.wireArgumentValidation(pe)
+        pe.setEditScope({
+            run: (undo, edit) =>
+                this.undoingOnError(edit, new Map([[pe, undo]])),
+            // Listeners' undos run only if the edit they are told about
+            // fails, so they cover no edit a listener makes.
+            coversPremise: () =>
+                this.undos !== this.listenerUndos &&
+                (this.undos?.has(pe) ?? true),
+        })
         const premiseId = pe.getId()
         pe.setOnMutate(() => {
             this.markDirty()
@@ -439,6 +463,61 @@ export class ArgumentEngine<
         pe.setMutationFollowUp((changes) =>
             this.followUpWithNormalization(changes)
         )
+    }
+
+    /**
+     * Runs `edit`. If it throws, everything that changed in the argument
+     * while it ran is put back, subscribers who heard about a change are
+     * notified once after that, and the error is rethrown.
+     *
+     * Nothing is copied for this: an edit to a premise already copies that
+     * premise, and one to the argument copies the whole argument, so the
+     * edits made while `edit` runs hand over how to undo them when they
+     * succeed. `undos` starts with the undo of `edit` itself, when it has
+     * one.
+     */
+    private undoingOnError<T>(edit: () => T, undos: TUndos = new Map()): T {
+        const enclosing = this.undos
+        const normalizationChanges = this.normalizationChanges
+        this.undos = undos
+        let result: T
+        try {
+            result = edit()
+        } catch (error) {
+            this.undos = enclosing
+            this.normalizationChanges = normalizationChanges
+            this.holdNotifications(() => {
+                // Latest first, so each finds the state it was made in.
+                for (const undo of [...undos.values()].reverse()) undo()
+            })
+            throw error
+        }
+        this.undos = enclosing
+        this.keepUndos(undos)
+        return result
+    }
+
+    /**
+     * Adds `undos` to those of the edit now running, if there is one. Only
+     * the first for each key is kept, since it holds the earliest state, and
+     * none after one for the whole argument, which covers all that follow.
+     */
+    private keepUndos(undos: TUndos): void {
+        if (!this.undos) return
+        for (const [changed, undo] of undos) {
+            if (this.undos.has(this)) return
+            if (!this.undos.has(changed)) this.undos.set(changed, undo)
+        }
+    }
+
+    /** Copies the whole argument and returns how to put it back. */
+    private captureUndo(): () => void {
+        const snap = this.snapshot()
+        const restore = {
+            livePremises: new Map(this.premises),
+            observed: this.captureObservableState(),
+        }
+        return () => this.rollbackInternal(snap, restore)
     }
 
     private wireArgumentValidation(
@@ -472,8 +551,22 @@ export class ArgumentEngine<
             return
         }
         this.deliveries++
-        for (const listener of this.listeners) {
-            listener()
+        // What a listener edits gets undos of its own, apart from those of
+        // the edit it is told about, so that its failed edits are undone
+        // even when it catches the error.
+        const enclosing = this.undos
+        const enclosingListenerUndos = this.listenerUndos
+        const undos: TUndos = new Map()
+        this.undos = enclosing && undos
+        this.listenerUndos = undos
+        try {
+            for (const listener of this.listeners) {
+                listener()
+            }
+        } finally {
+            this.undos = enclosing
+            this.listenerUndos = enclosingListenerUndos
+            this.keepUndos(undos)
         }
     }
 
@@ -491,6 +584,26 @@ export class ArgumentEngine<
             },
             deliveries: this.deliveries,
             notificationOwed: this.notificationOwed,
+        }
+    }
+
+    /**
+     * Puts back what subscribers could see when `observed` was captured, and
+     * notifies them only if a notification reached them since. Called with
+     * notifications held, once the engine's state is the one it had then.
+     */
+    private restoreObservableState(
+        observed: TObservableState<TArg, TPremise, TExpr, TVar>
+    ): void {
+        this.cachedReactiveSnapshot = observed.cachedReactiveSnapshot
+        this.reactiveDirty = {
+            ...observed.reactiveDirty,
+            premiseIds: new Set(observed.reactiveDirty.premiseIds),
+        }
+        if (this.deliveries === observed.deliveries) {
+            this.notificationOwed = observed.notificationOwed
+        } else {
+            this.notifySubscribers()
         }
     }
 
@@ -595,33 +708,28 @@ export class ArgumentEngine<
         if (this.restoringFromSnapshot) {
             return fn()
         }
-        const snap = this.snapshot()
-        const restore = {
-            livePremises: new Map(this.premises),
-            observed: this.captureObservableState(),
-        }
+        const undo = this.captureUndo()
         // Suppress PremiseEngine-level validation during ArgumentEngine
         // mutations. The ArgumentEngine will do its own validation at the end.
         this.suppressPremiseValidation()
         try {
-            // Every error the edit throws is undone, an InvariantViolationError
-            // from a nested edit included: the nested edit only undid its own
-            // part.
-            let result: T
-            try {
-                result = fn()
-            } catch (e) {
-                this.rollbackInternal(snap, restore)
-                throw e
-            }
-            const validation = this.validateInvariants()
-            if (!validation.ok) {
-                this.rollbackInternal(snap, restore)
-                throw new InvariantViolationError(validation.violations)
-            }
-            return result
+            return this.undoingOnError(
+                () => {
+                    const result = fn()
+                    this.assertInvariants()
+                    return result
+                },
+                new Map([[this, undo]])
+            )
         } finally {
             this.restorePremiseValidation()
+        }
+    }
+
+    private assertInvariants(): void {
+        const validation = this.validateInvariants()
+        if (!validation.ok) {
+            throw new InvariantViolationError(validation.violations)
         }
     }
 
@@ -927,7 +1035,8 @@ export class ArgumentEngine<
             combinedChecksum,
             respondsTo,
         } = this.argument as Record<string, unknown>
-        this.argument = {
+        const previous = this.argument
+        const next = {
             ...withoutUndefinedValues(extras),
             id,
             version,
@@ -936,14 +1045,34 @@ export class ArgumentEngine<
             ...(descendantChecksum !== undefined ? { descendantChecksum } : {}),
             ...(combinedChecksum !== undefined ? { combinedChecksum } : {}),
         } as TOptionalChecksum<TArg>
-        this.markDirty()
+        const observed = this.captureObservableState()
+        const undo = (): void => {
+            this.argument = previous
+            this.markDirty()
+            this.restoreObservableState(observed)
+        }
+        return this.undoingOnError(
+            () => {
+                this.argument = next
+                this.markDirty()
 
-        const collector = new ChangeCollector<TExpr, TVar, TPremise, TArg>()
-        this.flushChecksums()
-        collector.setArgument(this.getArgument())
-        this.notifySubscribers()
+                const collector = new ChangeCollector<
+                    TExpr,
+                    TVar,
+                    TPremise,
+                    TArg
+                >()
+                this.flushChecksums()
+                collector.setArgument(this.getArgument())
+                this.notifySubscribers()
 
-        return { result: this.getExtras(), changes: collector.toChangeset() }
+                return {
+                    result: this.getExtras(),
+                    changes: collector.toChangeset(),
+                }
+            },
+            new Map([["extras", undo]])
+        )
     }
 
     public updateExtras(
@@ -1538,15 +1667,26 @@ export class ArgumentEngine<
     public ensureClaimBoundVariable(claimId: string): TClaimBoundVariable {
         const { variable, created } =
             this.findOrCreateClaimBoundVariable(claimId)
-        if (created) {
-            // A created variable is an edit like any other: the argument's
-            // cached checksums, its reactive snapshot and its subscribers
-            // all have to hear of it.
+        if (!created) return variable
+        const observed = this.captureObservableState()
+        const undo = (): void => {
+            this.variables.removeVariable(variable.id)
+            this.markAllPremisesDirty()
             this.markDirty()
-            this.reactiveDirty.variables = true
-            this.notifySubscribers()
+            this.restoreObservableState(observed)
         }
-        return variable
+        return this.undoingOnError(
+            () => {
+                // A created variable is an edit like any other: the
+                // argument's cached checksums, its reactive snapshot and its
+                // subscribers all have to hear of it.
+                this.markDirty()
+                this.reactiveDirty.variables = true
+                this.notifySubscribers()
+                return variable
+            },
+            new Map([[undo, undo]])
+        )
     }
 
     /**
@@ -2159,12 +2299,14 @@ export class ArgumentEngine<
      * This is the public API for consumers that need to attach app-level
      * metadata (e.g. `creatorId`, `createdOn`) to expressions synthesized
      * by the engine's auto-normalization. It resolves the owning premise
-     * internally, applies the patch in place, and marks the expression
+     * internally, replaces the expression with a patched copy, and marks it
      * dirty — callers cannot patch without marking (stale checksum) or mark
-     * without patching (no-op). The argument then treats the patch as a
-     * change like any other: its cached checksums are recomputed on the next
-     * read, its reactive snapshot is rebuilt for that premise, and its
-     * subscribers are notified. A field whose value is `undefined` is
+     * without patching (no-op). An expression object read before the call
+     * keeps its old fields; read it again to see the new ones. The argument
+     * then treats the patch as a change like any other: its cached checksums
+     * are recomputed on the next read, its reactive snapshot is rebuilt for
+     * that premise, its subscribers are notified, and a patch that fails is
+     * undone. A field whose value is `undefined` is
      * **deleted** rather than assigned, so clearing one restores the shape and
      * the checksum the entity had before it was set.
      *
@@ -2184,16 +2326,28 @@ export class ArgumentEngine<
                 `Expression "${expressionId}" not found in any premise.`
             )
         }
-        pm.patchAndMarkExpression(expressionId, fields)
-        // The premise marks only itself, so the argument records the change
-        // as any other premise mutation does: the premise's checksums are
-        // brought up to date before anyone is told, then the argument's
-        // cached checksums and revision, its reactive snapshot, and its
-        // subscribers.
-        pm.flushChecksums()
-        this.markDirty()
-        this.reactiveDirty.premiseIds.add(pm.getId())
-        this.notifySubscribers()
+        const previous = pm.getExpression(expressionId)!
+        const observed = this.captureObservableState()
+        const undo = (): void => {
+            pm.replaceExpression(previous)
+            this.markDirty()
+            this.restoreObservableState(observed)
+        }
+        this.undoingOnError(
+            () => {
+                pm.patchAndMarkExpression(expressionId, fields)
+                // The premise marks only itself, so the argument records the
+                // change as any other premise mutation does: the premise's
+                // checksums are brought up to date before anyone is told,
+                // then the argument's cached checksums and revision, its
+                // reactive snapshot, and its subscribers.
+                pm.flushChecksums()
+                this.markDirty()
+                this.reactiveDirty.premiseIds.add(pm.getId())
+                this.notifySubscribers()
+            },
+            new Map([[undo, undo]])
+        )
     }
 
     /**
@@ -2346,10 +2500,12 @@ export class ArgumentEngine<
      * or `'permissive'` mode. The engine's `behavior` setting is not
      * mutated by this call.
      *
+     * If it throws, the argument is left as it was before the call.
+     *
      * @since 1.0.0
      */
     public normalize(tier: TGrammarTier = "presentable"): void {
-        normalizeArgument(this, tier)
+        this.undoingOnError(() => normalizeArgument(this, tier))
     }
 
     // Normalization is reached via `engine.normalize(tier?)`, which
@@ -2557,6 +2713,10 @@ export class ArgumentEngine<
                   : undefined
         )
         engine.restoringFromSnapshot = true
+        engine.variables.resetFromSnapshot({
+            variables: [],
+            config: engine.restoredVariableConfig(snapshot, generateId),
+        })
         // Restore premises first (premise-bound variables reference them)
         for (const premiseSnap of snapshot.premises) {
             const pe = PremiseEngine.fromSnapshot<TArg, TPremise, TExpr, TVar>(
@@ -2794,25 +2954,16 @@ export class ArgumentEngine<
     ): void {
         // Held, so a rollback that is itself rejected and undone tells no one.
         this.holdNotifications(() => {
-            const preRollbackSnap = this.snapshot()
-            const restore = {
-                livePremises: new Map(this.premises),
-                observed: this.captureObservableState(),
-            }
             // A snapshot can fail to load partway, after premises were
             // detached and the variable store emptied, so any error from the
             // restore is undone the same way as a failed check.
-            try {
-                this.rollbackInternal(snapshot)
-            } catch (error) {
-                this.rollbackInternal(preRollbackSnap, restore)
-                throw error
-            }
-            const validation = this.validateInvariants()
-            if (!validation.ok) {
-                this.rollbackInternal(preRollbackSnap, restore)
-                throw new InvariantViolationError(validation.violations)
-            }
+            this.undoingOnError(
+                () => {
+                    this.rollbackInternal(snapshot)
+                    this.assertInvariants()
+                },
+                new Map([[this, this.captureUndo()]])
+            )
         })
     }
 
@@ -2865,25 +3016,17 @@ export class ArgumentEngine<
                 snapshot.config?.checksumConfig
             )
             this.positionConfig = snapshot.config?.positionConfig
-            // The configuration the constructor gives a new store, so the
-            // result matches what `fromSnapshot` builds. The id generator, here
-            // and for each premise below, is the snapshot's own where it
-            // carries one; a snapshot that went through JSON has none, so the
-            // engine's own is used.
             this.variables.resetFromSnapshot({
                 variables: snapshot.variables.variables,
-                config: {
-                    checksumConfig: this.checksumConfig,
-                    positionConfig: this.positionConfig,
-                    generateId:
-                        snapshot.variables.config?.generateId ??
-                        this.generateId,
-                },
+                config: this.restoredVariableConfig(snapshot),
             })
             this.expressionIndex.clear()
             this.premises = new Map()
             for (const premiseSnap of snapshot.premises) {
                 const existing = reused.get(premiseSnap.premise.id)
+                // The snapshot's own id generator where it carries one; a
+                // snapshot that went through JSON has none, so the engine's
+                // own is used.
                 const premiseGenerateId =
                     premiseSnap.config?.generateId ?? this.generateId
                 let pe: PremiseEngine<TArg, TPremise, TExpr, TVar>
@@ -2918,26 +3061,37 @@ export class ArgumentEngine<
             }
             this.markDirty()
             if (observed) {
-                this.cachedReactiveSnapshot = observed.cachedReactiveSnapshot
-                this.reactiveDirty = {
-                    ...observed.reactiveDirty,
-                    premiseIds: new Set(observed.reactiveDirty.premiseIds),
-                }
-                if (this.deliveries === observed.deliveries) {
-                    this.notificationOwed = observed.notificationOwed
-                    return
-                }
-            } else {
-                this.reactiveDirty = {
-                    argument: true,
-                    variables: true,
-                    roles: true,
-                    premiseIds: new Set(),
-                    allPremises: true,
-                }
+                this.restoreObservableState(observed)
+                return
+            }
+            this.reactiveDirty = {
+                argument: true,
+                variables: true,
+                roles: true,
+                premiseIds: new Set(),
+                allPremises: true,
             }
             this.notifySubscribers()
         })
+    }
+
+    /**
+     * The configuration of a variable store restored from `snapshot`, the
+     * same for `fromSnapshot` and a rollback. The store never generates ids,
+     * so a `generateId` is only carried along for the next snapshot to
+     * report: the one given, else the snapshot's own, else none. Reporting
+     * the engine's instead would put a function into the snapshot of an
+     * engine restored from plain data.
+     */
+    private restoredVariableConfig(
+        snapshot: TArgumentEngineSnapshot<TArg, TPremise, TExpr, TVar>,
+        generateId = snapshot.variables.config?.generateId
+    ): TLogicEngineOptions {
+        return {
+            checksumConfig: this.checksumConfig,
+            positionConfig: this.positionConfig,
+            ...(generateId ? { generateId } : {}),
+        }
     }
 
     public getCollectionChecksum(
