@@ -329,12 +329,36 @@ describe("ArgumentEngine rollback keeps premise objects", () => {
 
             engine.rollback(snap)
 
-            const restored = engine.snapshot()
-            expect(restored.variables.config?.generateId).toBe(engineIds)
             expect(engine.getPremise("p1")).toBe(held)
             expect(
                 (held as unknown as { generateId: () => string }).generateId
             ).toBe(engineIds)
+            const { changes } = held.addExpression(
+                makeVarExpr("x1", "v1", { premiseId: "p1" })
+            )
+            expect(changes.expressions?.added).toHaveLength(1)
+            held.toggleNegation("x1")
+            expect(held.getRootExpressionId()).toBe("engine-id")
+        })
+
+        it("reporting no id generator for a snapshot without one", () => {
+            const { engine: source, lib } = withTwoPremises()
+            const snap = JSON.parse(
+                JSON.stringify(source.snapshot())
+            ) as TArgumentEngineSnapshot
+            const restored = ["a", "b"].map((id) => {
+                const engine = new ArgumentEngine(ARG, lib, {
+                    behavior: "permissive",
+                    generateId: () => id,
+                })
+                engine.rollback(snap)
+                return engine.snapshot()
+            })
+            const fresh = ArgumentEngine.fromSnapshot(snap, lib).snapshot()
+
+            expect(restored[1]).toStrictEqual(restored[0])
+            expect(fresh).toStrictEqual(restored[0])
+            expect(structuredClone(restored[0])).toStrictEqual(restored[0])
         })
     })
 

@@ -2557,6 +2557,10 @@ export class ArgumentEngine<
                   : undefined
         )
         engine.restoringFromSnapshot = true
+        engine.variables.resetFromSnapshot({
+            variables: [],
+            config: engine.restoredVariableConfig(snapshot, generateId),
+        })
         // Restore premises first (premise-bound variables reference them)
         for (const premiseSnap of snapshot.premises) {
             const pe = PremiseEngine.fromSnapshot<TArg, TPremise, TExpr, TVar>(
@@ -2865,25 +2869,17 @@ export class ArgumentEngine<
                 snapshot.config?.checksumConfig
             )
             this.positionConfig = snapshot.config?.positionConfig
-            // The configuration the constructor gives a new store, so the
-            // result matches what `fromSnapshot` builds. The id generator, here
-            // and for each premise below, is the snapshot's own where it
-            // carries one; a snapshot that went through JSON has none, so the
-            // engine's own is used.
             this.variables.resetFromSnapshot({
                 variables: snapshot.variables.variables,
-                config: {
-                    checksumConfig: this.checksumConfig,
-                    positionConfig: this.positionConfig,
-                    generateId:
-                        snapshot.variables.config?.generateId ??
-                        this.generateId,
-                },
+                config: this.restoredVariableConfig(snapshot),
             })
             this.expressionIndex.clear()
             this.premises = new Map()
             for (const premiseSnap of snapshot.premises) {
                 const existing = reused.get(premiseSnap.premise.id)
+                // The snapshot's own id generator where it carries one; a
+                // snapshot that went through JSON has none, so the engine's
+                // own is used.
                 const premiseGenerateId =
                     premiseSnap.config?.generateId ?? this.generateId
                 let pe: PremiseEngine<TArg, TPremise, TExpr, TVar>
@@ -2938,6 +2934,25 @@ export class ArgumentEngine<
             }
             this.notifySubscribers()
         })
+    }
+
+    /**
+     * The configuration of a variable store restored from `snapshot`, the
+     * same for `fromSnapshot` and a rollback. The store never generates ids,
+     * so a `generateId` is only carried along for the next snapshot to
+     * report: the one given, else the snapshot's own, else none. Reporting
+     * the engine's instead would put a function into the snapshot of an
+     * engine restored from plain data.
+     */
+    private restoredVariableConfig(
+        snapshot: TArgumentEngineSnapshot<TArg, TPremise, TExpr, TVar>,
+        generateId = snapshot.variables.config?.generateId
+    ): TLogicEngineOptions {
+        return {
+            checksumConfig: this.checksumConfig,
+            positionConfig: this.positionConfig,
+            ...(generateId ? { generateId } : {}),
+        }
     }
 
     public getCollectionChecksum(

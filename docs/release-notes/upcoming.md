@@ -41,3 +41,10 @@
   was.** If loading the snapshot throws partway, for example because two of
   its variables share a symbol, the engine is put back as it was before the
   call, notifies no one, and the error is rethrown.
+- **An engine loaded from JSON data reports plain data.** `snapshot()` on an
+  engine built with `fromSnapshot` from JSON data used to include a
+  `generateId` function under `variables.config`. It no longer does, unless
+  you passed a `generateId` yourself, so that snapshot can be given to
+  `structuredClone` and compares equal to one from an engine rolled back to
+  the same data. A premise created afterwards still adds its own
+  `generateId` to the snapshot.

@@ -30,9 +30,13 @@
   so an edit that removed or re-created a premise restores the caller's
   object. The variable store is now reset with the configuration the
   constructor gives it, so the restored `snapshot()` equals the one
-  `fromSnapshot` builds. Its `generateId` is the snapshot's own where the
-  snapshot carries one, as each premise's is; only a snapshot without one
-  (for example one that went through JSON) gets the engine's. Tests: new `test/core/rollback.test.ts`.
+  `fromSnapshot` builds. Each premise generates ids with the snapshot's own
+  `generateId` where the snapshot carries one, and otherwise (for example
+  after JSON) with the engine's. The variable store, which never generates
+  ids, reports the snapshot's own or none
+  (`ArgumentEngine.restoredVariableConfig`, shared with `fromSnapshot`,
+  which used to report the engine's for a snapshot without one). Tests: new
+  `test/core/rollback.test.ts`.
 - `ArgumentEngine.removePremise` detaches the removed `PremiseEngine`;
   editing it used to succeed and leave `expressionIndex` naming a premise
   the argument no longer held.
