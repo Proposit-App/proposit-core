@@ -142,8 +142,18 @@ All TypeScript follows the `brain-style` skill (TypeScript sub-skill). Test titl
     - Tests first, in `test/evaluation/conditional-inference.test.ts`: the rejected-premise part of spec criterion 13.
     - `src/lib/core/evaluation/propagation.ts`: a variable bound to a premise in `excludedPremiseIds` reads nothing from it.
     - `src/lib/core/evaluation/argument-evaluation.ts`: pass only the struck premises there. Suppression passes no operator decisions instead of excluding every premise.
-    - The satisfiability check does not change; the spec records the open question about it.
+    - The satisfiability check does not change; the spec records the open question about it. (Step 12 replaces this.)
     - Documentation Sync again, including the release-notes line that says rejecting a step is unchanged.
+
+    Done when spec criterion 13 holds, criteria 1-12 still hold, and `pnpm run check` and the smoke test pass.
+
+12. **Free a variable bound to a rejected premise in the contradiction check, and treat a rejected conclusion the same way** (decisions P and Q, added 2026-12-03).
+
+    - Tests first, in `test/evaluation/conditional-inference.test.ts`: the two new parts of spec criterion 13.
+    - `src/lib/core/evaluation/satisfiability.ts` and `premise-resolver.ts`: a premise-bound variable listed in `freeVariableIds` is a column, read from the row.
+    - `src/lib/core/evaluation/propagation.ts`: the option `unreadPremiseIds`.
+    - `src/lib/core/evaluation/argument-evaluation.ts`: work out the rejected premises once, and use that set in the search, the closure and the attribution reruns.
+    - Documentation Sync again, including every sentence saying that a rejected conclusion changes nothing else.
 
     Done when spec criterion 13 holds, criteria 1-12 still hold, and `pnpm run check` and the smoke test pass.
 
@@ -162,7 +172,7 @@ All TypeScript follows the `brain-style` skill (TypeScript sub-skill). Test titl
 | 10 (carrying) | 3, 6 |
 | 11 | 5, 8 |
 | 12 | 7 |
-| 13 (premise-bound variables) | 10, 11 |
+| 13 (premise-bound variables) | 10, 11, 12 |
 
 ## Verification
 

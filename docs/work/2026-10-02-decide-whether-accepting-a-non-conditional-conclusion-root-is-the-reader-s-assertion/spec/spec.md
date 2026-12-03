@@ -36,6 +36,11 @@ The maintainer then answered the question implement round 4 left open, also on 2
 
 - **O.** A rejected premise cannot help prove a conclusion through a variable bound to it. While a premise is rejected (struck), a variable `V` bound to it takes nothing from it, only what accepted steps write into `V`. Example: `P0` is `X → Y`, rejected; `V` is bound to `P0`; `V → B` is accepted; the reader sets `X` and `Y` true. `B` is unknown and is not reached without assertion. The maintainer accepts that this changes an existing result, because premise evaluation before this item did read a struck premise through `V`.
 
+The maintainer answered two more questions on 2026-12-03, after implement round 5:
+
+- **P.** The contradiction (satisfiability) check must also ignore a rejected premise read through a variable. In that check, a variable bound to a rejected premise is free to be true or false, like an ordinary claim. Accepting both `V` and `¬V` is still a contradiction.
+- **Q.** The same rule covers a rejected conclusion. The conclusion premise is still never struck, and is still evaluated and reported as before, with `conclusionInferenceRejected`. But while its root is rejected, a variable bound to it takes nothing from it, and by P is free in the contradiction check. Example: the conclusion is `X → Y`, rejected; `V` is bound to it; `V → B` is accepted; `X` and `Y` are true. `B` is unknown. A rejection nested inside the conclusion is still ignored, and so are rejections inside derivation premises.
+
 ### What accepting and rejecting mean
 
 These are the maintainer's definitions, and everything above follows from them.
@@ -50,7 +55,7 @@ None in the capabilities ledger: this project records no capabilities, and `capa
 Several things change publicly:
 
 - what `evaluate`, `evaluateArgument`, `propagateOperatorConstraints` and `closeUnderAcceptedOperators` derive, and when a value comes out `CONTESTED`;
-- **new result fields** `acceptanceConflicts` (`TCoreAcceptanceConflict`), `unresolvedAcceptances` (`TCoreUnresolvedAcceptance`) and `evaluationRulesVersion`, the constant `EVALUATION_RULES_VERSION`, and the evaluation option `defaultVariableIds`: **public API additions**;
+- **new result fields** `acceptanceConflicts` (`TCoreAcceptanceConflict`), `unresolvedAcceptances` (`TCoreUnresolvedAcceptance`) and `evaluationRulesVersion`, the constant `EVALUATION_RULES_VERSION`, the evaluation option `defaultVariableIds`, and the propagation option `unreadPremiseIds`: **public API additions**;
 - **a new grammar rule code**, `D-8`: an addition to the `TGrammarRuleCode` wire format. A new code is additive, but a consumer that switches over every code exhaustively will need a case for it.
 
 ## Problem
@@ -118,7 +123,7 @@ Premise evaluation (`src/lib/core/premise/evaluation.ts`) and the satisfiability
 4. Every conflict between the reader's values and a premise the reader accepted is listed in `acceptanceConflicts` (D).
 5. A consequent that is not a variable or a negated variable is reported as `D-8` and the premise infers nothing (E).
 6. `canDerive` counts only accepted `implies`/`iff`, so `claimAttribution` is omitted when nothing can be derived, as its documentation says.
-7. Rejection, satisfiability and carrying behave as today (F, G, H), except that a variable bound to a rejected premise takes nothing from it (O).
+7. Rejection, satisfiability and carrying behave as today (F, G, H), except that a variable bound to a rejected premise takes nothing from it, in inference and in the contradiction check, and the same holds for a rejected conclusion (O, P, Q).
 8. Every document that says an accepted non-conditional operator forces values, that inference runs backward, or that inference can contest a reader's value is corrected.
 
 ## Non-goals
@@ -126,7 +131,7 @@ Premise evaluation (`src/lib/core/premise/evaluation.ts`) and the satisfiability
 - **Attribution's mechanism.** `isReaderAsserted` and the withheld rerun are unchanged. Withholding a reader's value makes that variable unknown, so inference may fill it, which is exactly the question the rerun asks.
 - **Which operators a reader may decide.** `getDecidableOperatorExpressions` keeps every operator but `not`. Accepting a non-conditional operator asserts agreement and derives nothing; rejecting one still strikes its premise.
 - **Splitting a compound consequent.** Decision E: such a premise is reported and infers nothing.
-- **Satisfiability and suppression.** Unchanged.
+- **Satisfiability and suppression.** Unchanged, except for a variable bound to a rejected premise (P, Q).
 - **The command-line output.** The CLI does not print `acceptanceConflicts`. Whether it should is a separate question.
 - **The version number** (J).
 
@@ -148,13 +153,13 @@ Premise evaluation (`src/lib/core/premise/evaluation.ts`) and the satisfiability
 - **Provenance.** A reader-set variable is always `asserted` and never `contested`. A filled variable is `derived`, naming the step. A variable two steps fill both ways is `contested`, naming both. Lines 441-465 keep their logic.
 - **Axioms and defaults.** The engine seeds axiom-bound variables `true` in `assignment.variables` before the closure runs (`argument-engine.ts:3143-3152`), so they are in the reader set: inference never contests an axiom, and an accepted step that implies one false is reported as a conflict. The same holds for any value `evaluateWithDefaults` seeds, such as a citation's default `true`.
 
-### Variables bound to a premise (decisions N and O)
+### Variables bound to a premise (decisions N to Q)
 
 `V` is a variable bound to a premise of the same argument.
 
 1. **Settled by the set values.** Before any step runs, the closure works out each such variable's premise from the set values alone (the reader's, axioms and defaults). Where that gives `true` or `false`, the variable is settled: steps never write into it, exactly like a variable the reader assigned.
-2. **Otherwise joined.** The variable's value is the join, in the knowledge order, of its premise's current value and whatever accepted steps write into it. Two opposite values give `CONTESTED`. A struck premise has no part in rule 1 or rule 2: it never settles `V` and gives `V` no value, so `V` has only what accepted steps write into it (decision O). The conclusion premise and derivation premises are never struck (decision G), so a variable bound to one of those still reads it.
-3. **One value, read everywhere.** The closure returns the value with every other variable's. Premise evaluation, the conflict and unresolved checks and the attribution reruns read it from there; a rerun reads its own closure's values. `createPremiseBoundResolver` is left to the satisfiability search, which infers nothing and does not change.
+2. **Otherwise joined.** The variable's value is the join, in the knowledge order, of its premise's current value and whatever accepted steps write into it. Two opposite values give `CONTESTED`. A struck premise has no part in rule 1 or rule 2: it never settles `V` and gives `V` no value, so `V` has only what accepted steps write into it (decision O). A conclusion premise whose root is rejected is treated the same way here, though it is not struck (decision Q). Derivation premises are never struck (decision G), so a variable bound to one still reads it.
+3. **One value, read everywhere.** The closure returns the value with every other variable's. Premise evaluation, the conflict and unresolved checks and the attribution reruns read it from there; a rerun reads its own closure's values. `createPremiseBoundResolver` is left to the satisfiability search, which infers nothing.
 4. **Nothing flows backward** from `V` into the variables of its premise. A value the reader sets on `V` itself is ignored.
 5. **Reports.** An accepted `A → V` that disagrees with a settled `V` makes its premise false and is listed as `acceptedPremiseFalse`. It is never `assignmentContradicted`, because nobody assigned `V`. `D-8` accepts `V` as a right side, so the premise is not inert.
 
@@ -162,7 +167,9 @@ Premise evaluation (`src/lib/core/premise/evaluation.ts`) and the satisfiability
 
 **Which premises are struck.** The closure's `excludedPremiseIds` lists premises that contribute nothing, and `evaluateArgument` passes exactly the struck ones. When a contradictory premise set suppresses inference, the closure runs with no operator decisions instead, so variables bound to other premises keep their values.
 
-**Open: the satisfiability check still reads a struck premise through a variable bound to it.** Decision F leaves a rejected premise out of that check, and it is not one of the premises tested. But a surviving premise that names `V` is evaluated with `V` read from the struck premise, as it was before this item. Example: `P0` is `X ∧ Y`, rejected; `V` is bound to `P0`; the other premises are `V`, `¬X` and `A → B`, all accepted; `A` is true. The check finds `V` and `¬X` contradictory, so nothing is inferred and `B` is unknown. With an ordinary claim in place of `V`, the premises can hold together and `B` is true. Changing this needs a choice the decisions do not make: in that check, `V` could be free to be true or false, or it could be unknown. They differ for the premises `V` and `¬V`, which contradict each other under the first and are "not determined" under the second. The check is left as it was until the maintainer decides.
+**The contradiction (satisfiability) check (decision P).** A rejected premise is not one of the premises tested, and no premise that is tested reads it through `V`. `V` is a column of its own in that search: it can be true or false in any row, it puts the premises that name it (directly, or through another bound variable) in one group, and it no longer brings in the rejected premise's variables. Example: `P0` is `X ∧ Y`, rejected; `V` is bound to `P0`; the premises `V`, `¬X` and `A → B` are accepted; `A` is true. The premises can hold together, so `B` is true. `V` and `¬V`, both accepted, still contradict each other.
+
+**A rejected conclusion (decision Q).** The conclusion premise is never struck, so it is not in `excludedPremiseIds`. While its root is rejected, the closure is told not to read it through a new option, `unreadPremiseIds`, which leaves the premise's own accepted steps alone. The conclusion is evaluated and reported as before. Its value can still change where it depends on what `V` feeds: let the conclusion be `X ∧ Y`, with `V` bound to it, and `V`, `¬X` and `A → Y` accepted, with `A` and `X` true. Not rejected, the premises contradict each other, nothing is inferred and the conclusion is unknown. Rejected, `V` is free, `Y` is inferred and the conclusion is true.
 
 **Provenance.** `closeUnderAcceptedOperators` gives such a variable a provenance entry only when an accepted step wrote into it, and `contestedVariableIds` lists it only then. A premise contested on its own account is already recorded by the contested variables in it.
 
@@ -318,6 +325,8 @@ All cases are built with `buildArgument` from `test/evaluation/fixtures.ts`, wit
     - With `W` bound to a premise naming `V`, `W` follows `V`.
     - An attribution rerun that withholds the value settling `V` lets the step write into `V`.
     - `premiseSetSatisfiable` is the same with and without the acceptances.
+    - With `V` bound to a rejected `X ∧ Y`, and `A` true: accepted `V`, `¬X` and `A → B` give `B` true; accepted `V`, `¬V` and `A → B` are contradictory and leave `B` unknown. The same holds through `W`, bound to `V ∨ D`. Two premises that share only `V`, directly or through another bound variable, are tested together. The rejected premise's own variables do not count toward the search ceiling.
+    - With `V` bound to a rejected conclusion `X → Y`, `V → B` accepted, and `X` and `Y` true: `B` is unknown, in an attribution rerun too, and the conclusion's own result is the same as when it is accepted. A rejection nested in the conclusion, or in a derivation premise, does not stop `V` reading it.
     - With `V` bound to a rejected `X → Y`, and `X` and `Y` true: an accepted `V → B` leaves `B` unknown and not reached without assertion; so does a chain through `W`, bound to `V ∧ D`; a conclusion `V ∨ D` is unknown, and with `D` true it is not reached without assertion; and `A → V` with `A` true still gives `B` true, whatever `X` and `Y` are. A variable bound to a premise that is not rejected keeps its value when inference is suppressed.
     - Each gives one result over 300 fresh builds and with the conditionals added in reverse. A binding cycle given to `closeUnderAcceptedOperators` terminates, with one answer in either premise order.
 
