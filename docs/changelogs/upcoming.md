@@ -51,19 +51,28 @@
   to a premise already copied that premise, and an edit to the argument the
   whole argument, so those copies are kept rather than new ones made. After
   the first whole-argument copy nothing more is kept. `withValidation`,
-  `rollback` and `setExtras` run through it too, so `setExtras` is now undone
-  when a subscriber throws.
+  `rollback`, `setExtras`, `ensureClaimBoundVariable` and
+  `patchExpressionAppFields` run through it too, so the last three are now
+  undone when a subscriber throws. They copy nothing: each puts back the one
+  thing it changed, then what subscribers could see
+  (`restoreObservableState`, shared with `rollbackInternal`).
+- `PremiseEngine.patchAndMarkExpression` stores a patched copy of the
+  expression (`replaceExpression`, also new on `ExpressionManager`) instead
+  of changing the stored object, which snapshots and the copies kept for
+  undoing share.
 - `notifySubscribers` gives listeners' edits undos of their own, and a premise
   edit made by a listener while that premise is being edited now copies it
   (`PremiseEngine.withValidation`, `coversPremise`), so it is undone when it
-  fails even if the listener catches the error. A failed nested edit also no
+  fails even if the listener catches the error, and also when listeners had
+  already changed that premise (`listenerUndos`). A failed nested edit also no
   longer leaves its entries in the changeset of the normalization it
   interrupted.
 - `PremiseEngine.withValidation` hands its edit and its undo to the argument
   through the new `@internal` `setEditScope`, and now also undoes when the
   check after the edit throws rather than reporting violations. Tests:
   `test/core/rollback.test.ts` ("a failed premise edit restores the other
-  premises", "ArgumentEngine setExtras").
+  premises", "ArgumentEngine setExtras", "ArgumentEngine
+  ensureClaimBoundVariable", "ArgumentEngine patchExpressionAppFields").
 - `PremiseEngine.restoreFromPremiseSnapshot` now calls `markDirty()`, so a
   failed premise edit no longer leaves cached checksums describing the
   refused state.

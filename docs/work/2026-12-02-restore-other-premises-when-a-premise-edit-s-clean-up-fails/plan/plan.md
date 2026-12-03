@@ -46,8 +46,10 @@ Rewritten to match what was built; the spec's Design says why it changed.
    map, if there is one, except keys that map already has and anything after a
    whole-argument undo.
 2. In `wirePremiseEngine` (`AE:424`), set the edit scope to call it.
-3. Run `withValidation`, `rollback` and `setExtras` through it.
-4. In `notifySubscribers`, give the listeners a map of their own.
+3. Run `withValidation`, `rollback`, `setExtras`, `ensureClaimBoundVariable`
+   and `patchExpressionAppFields` through it.
+4. In `notifySubscribers`, give the listeners a map of their own, which never
+   covers a premise.
 
 Done when criteria 1-4, 6-9, 10 and 11 pass, with every other test.
 

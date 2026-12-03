@@ -17,7 +17,10 @@ What a consumer can see:
    decision 1 below).
 3. Both also take back what a subscriber changed in the argument while they
    ran: premises, variables, the conclusion, extras.
-4. A failed `ArgumentEngine.setExtras` is undone, like every other edit.
+4. A failed `ArgumentEngine.setExtras`, `ensureClaimBoundVariable` or
+   `patchExpressionAppFields` is undone, like every other edit.
+5. `patchExpressionAppFields` replaces the expression object rather than
+   changing it, so one read before the call keeps its old fields.
 
 ## Problem
 
@@ -123,10 +126,13 @@ only added cost is holding the copies until the outer edit ends.
   back before the premises changed earlier are restored. The result is exactly
   the state before the edit, so there is no question of whether that state is
   still allowed. `setExtras` on the argument, which copies nothing, keeps the
-  previous argument entry.
+  previous argument entry; `patchExpressionAppFields` keeps the previous
+  expression object, and `ensureClaimBoundVariable` removes the variable it
+  made.
 - Listeners' edits get undos apart from those of the edit they are told about. A
   premise being edited is therefore copied again when a listener's edit changes
-  it, and that edit is undone on its own when it fails.
+  it, and that edit is undone on its own when it fails, also when listeners had
+  already changed that premise.
 - What a failed edit added to the changes normalization is collecting is dropped.
 - All of it is restored with notifications held, so subscribers get one
   notification, after everything is back, and only if they had heard about a
@@ -200,11 +206,12 @@ just before the call.
 10. A subscriber changes the argument during an edit on a premise and throws. The
     changes: a variable rebound so that the old state would be circular; a
     variable removed and its id reused; a variable or a premise removed; a
-    premise added; another conclusion; extras; a rollback. Each time the argument
-    is unchanged, valid, accepts a later `addVariable`, and holds the same
-    premise objects.
+    premise added; another conclusion; extras; a variable made for a claim; an
+    expression's own fields; a rollback. Each time the argument is unchanged,
+    valid, accepts a later `addVariable`, and holds the same premise objects.
 11. A subscriber's failing edit during an edit on `p1`, to `p3` or to `p1`
-    itself, changes nothing, and the outer edit's changeset lists what
+    itself, changes nothing, also when a subscriber had just changed `p1`
+    successfully, and the outer edit's changeset lists what
     normalization removed from `p1`. One that fails during normalization is
     absent from that changeset.
 12. `pnpm run check` and `bash scripts/smoke-test.sh` pass.

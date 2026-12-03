@@ -255,12 +255,14 @@ Returns the root expression from each premise that has one.
 Patches application-specific fields onto an expression across all premises,
 then marks the expression and its ancestors dirty so the next checksum flush
 recomputes from the patched values. Resolves the owning premise internally,
-applies the patch in place, and marks the expression dirty — callers cannot
-patch without marking (stale checksum) or mark without patching (no-op). The
-argument then treats the patch as a change like any other: its cached checksums
-are recomputed on the next read, its reactive snapshot (`getSnapshot`) is rebuilt
-for that premise, and its subscribers are notified. Throws if `expressionId` is
-unknown.
+replaces the expression with a patched copy, and marks it dirty — callers cannot
+patch without marking (stale checksum) or mark without patching (no-op). An
+expression object or `snapshot()` obtained before the call keeps its old fields;
+call `getExpression` again to see the new ones. The argument then treats the
+patch as a change like any other: its cached checksums are recomputed on the next
+read, its reactive snapshot (`getSnapshot`) is rebuilt for that premise, its
+subscribers are notified, and a patch that fails is undone. Throws if
+`expressionId` is unknown.
 
 A field whose value is `undefined` is **deleted** rather than assigned, so
 clearing one restores the shape and the checksum the entity had before it was
@@ -569,7 +571,7 @@ When a mutation fails — this check reports a violation, or the mutation throws
 
 Restores the engine's internal state in place from a previously captured snapshot. Validates the restored state at the Structural tier; if Structural validation fails, the pre-rollback state is restored, subscribers are not notified, and `InvariantViolationError` is thrown. A snapshot that fails to load partway (for example, two variables with the same symbol) is handled the same way: the pre-rollback state is restored, no one is notified, and the loading error is rethrown. The result equals what `fromSnapshot` builds from the same snapshot — the same `snapshot()`, checksums and `getSnapshot()` — but the existing instance is changed rather than replaced.
 
-In place means the objects the engine already holds are reset rather than rebuilt: its variable store, its expression index, and the `PremiseEngine` of every premise the snapshot contains. A premise object a caller obtained before the rollback is still what `getPremise` returns afterwards, shows the restored state, and edits through it reach the engine. A premise object whose premise the snapshot does not contain is [detached](#detached--boolean). The premises take the snapshot's own `generateId` where the snapshot carries one; a snapshot without one (for example, one that went through JSON) leaves them using the engine's. `snapshot()` then reports no `generateId` for what was restored, so two engines rolled back to the same JSON data give equal snapshots. On success subscribers are notified once, after the engine is fully restored.
+In place means the objects the engine already holds are reset rather than rebuilt: its variable store, its expression index, and the `PremiseEngine` of every premise the snapshot contains. A premise object a caller obtained before the rollback is still what `getPremise` returns afterwards, shows the restored state, and edits through it reach the engine. A premise object whose premise the snapshot does not contain is [detached](#detached--boolean). The premises take the snapshot's own `generateId` where the snapshot carries one; a snapshot without one (for example, one that went through JSON) leaves them using the engine's. `snapshot()` then reports no `generateId` for what was restored, so two engines rolled back to the same JSON data give equal snapshots. On success subscribers are notified once, after the engine is fully restored. If a subscriber throws when it gets that notification, `rollback` throws the subscriber's error, but the rollback is not undone: the engine keeps the state of the snapshot.
 
 One case gives a new object: take a snapshot, remove a premise with `removePremise`, then `rollback` to the snapshot. The removed premise's object was detached when it was removed, so the rollback builds a new `PremiseEngine` for it; call `getPremise` again rather than reusing the old one. (A failed mutation that removes a premise is different: undoing it brings back the original object.)
 

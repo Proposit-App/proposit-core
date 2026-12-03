@@ -47,8 +47,15 @@
   made an edit during another edit and caught its error, part of the failed
   edit could stay in the premise being edited, and the outer edit's changeset
   did not report it.
-- **`setExtras` and `updateExtras` on an argument are undone when a
-  subscriber throws**, like every other edit.
+- **`setExtras`, `updateExtras`, `ensureClaimBoundVariable` and
+  `patchExpressionAppFields` on an argument are undone when a subscriber
+  throws**, like every other edit.
+- **`patchExpressionAppFields` no longer changes objects you already hold.**
+  It used to write the new fields into the expression object itself, so they
+  also appeared in a `snapshot()` taken earlier, and rolling back to that
+  snapshot kept them. It now replaces the expression. If you keep an
+  expression object from `getExpression`, call `getExpression` again after
+  the patch to see the new fields.
 - **Subscribers hear about a failed edit only if they heard about the
   change.** An edit that was refused before it changed anything, and a
   `rollback` that was itself refused, used to notify subscribers and give

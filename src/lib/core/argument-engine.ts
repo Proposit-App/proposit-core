@@ -221,7 +221,9 @@ type TObservableState<
 /**
  * How to undo a series of changes, in the order they were made. The key is
  * what the change was to: a premise engine, the argument engine itself for
- * a change that copied the whole argument, or the argument's extras.
+ * a change that copied the whole argument, or the argument's extras. Creating
+ * one variable and patching one expression use the undo itself as the key, so
+ * that each of them is kept.
  */
 type TUndos = Map<object | "extras", () => void>
 
@@ -312,6 +314,9 @@ export class ArgumentEngine<
     // How to undo what has changed so far during the edit now running, in the
     // order it changed; undefined when none is. See `undoingOnError`.
     private undos: TUndos | undefined
+    // The map `notifySubscribers` last gave the listeners it is calling. It
+    // is in `undos` while no edit of theirs is running.
+    private listenerUndos: TUndos | undefined
     private cachedPremisesCollectionChecksum: string | null | undefined
     private cachedVariablesCollectionChecksum: string | null | undefined
     private expressionIndex: Map<string, string>
@@ -443,7 +448,11 @@ export class ArgumentEngine<
         pe.setEditScope({
             run: (undo, edit) =>
                 this.undoingOnError(edit, new Map([[pe, undo]])),
-            coversPremise: () => this.undos?.has(pe) ?? true,
+            // Listeners' undos run only if the edit they are told about
+            // fails, so they cover no edit a listener makes.
+            coversPremise: () =>
+                this.undos !== this.listenerUndos &&
+                (this.undos?.has(pe) ?? true),
         })
         const premiseId = pe.getId()
         pe.setOnMutate(() => {
@@ -546,14 +555,17 @@ export class ArgumentEngine<
         // the edit it is told about, so that its failed edits are undone
         // even when it catches the error.
         const enclosing = this.undos
+        const enclosingListenerUndos = this.listenerUndos
         const undos: TUndos = new Map()
         this.undos = enclosing && undos
+        this.listenerUndos = undos
         try {
             for (const listener of this.listeners) {
                 listener()
             }
         } finally {
             this.undos = enclosing
+            this.listenerUndos = enclosingListenerUndos
             this.keepUndos(undos)
         }
     }
@@ -572,6 +584,26 @@ export class ArgumentEngine<
             },
             deliveries: this.deliveries,
             notificationOwed: this.notificationOwed,
+        }
+    }
+
+    /**
+     * Puts back what subscribers could see when `observed` was captured, and
+     * notifies them only if a notification reached them since. Called with
+     * notifications held, once the engine's state is the one it had then.
+     */
+    private restoreObservableState(
+        observed: TObservableState<TArg, TPremise, TExpr, TVar>
+    ): void {
+        this.cachedReactiveSnapshot = observed.cachedReactiveSnapshot
+        this.reactiveDirty = {
+            ...observed.reactiveDirty,
+            premiseIds: new Set(observed.reactiveDirty.premiseIds),
+        }
+        if (this.deliveries === observed.deliveries) {
+            this.notificationOwed = observed.notificationOwed
+        } else {
+            this.notifySubscribers()
         }
     }
 
@@ -1013,10 +1045,11 @@ export class ArgumentEngine<
             ...(descendantChecksum !== undefined ? { descendantChecksum } : {}),
             ...(combinedChecksum !== undefined ? { combinedChecksum } : {}),
         } as TOptionalChecksum<TArg>
+        const observed = this.captureObservableState()
         const undo = (): void => {
             this.argument = previous
             this.markDirty()
-            this.notifySubscribers()
+            this.restoreObservableState(observed)
         }
         return this.undoingOnError(
             () => {
@@ -1634,15 +1667,26 @@ export class ArgumentEngine<
     public ensureClaimBoundVariable(claimId: string): TClaimBoundVariable {
         const { variable, created } =
             this.findOrCreateClaimBoundVariable(claimId)
-        if (created) {
-            // A created variable is an edit like any other: the argument's
-            // cached checksums, its reactive snapshot and its subscribers
-            // all have to hear of it.
+        if (!created) return variable
+        const observed = this.captureObservableState()
+        const undo = (): void => {
+            this.variables.removeVariable(variable.id)
+            this.markAllPremisesDirty()
             this.markDirty()
-            this.reactiveDirty.variables = true
-            this.notifySubscribers()
+            this.restoreObservableState(observed)
         }
-        return variable
+        return this.undoingOnError(
+            () => {
+                // A created variable is an edit like any other: the
+                // argument's cached checksums, its reactive snapshot and its
+                // subscribers all have to hear of it.
+                this.markDirty()
+                this.reactiveDirty.variables = true
+                this.notifySubscribers()
+                return variable
+            },
+            new Map([[undo, undo]])
+        )
     }
 
     /**
@@ -2255,12 +2299,14 @@ export class ArgumentEngine<
      * This is the public API for consumers that need to attach app-level
      * metadata (e.g. `creatorId`, `createdOn`) to expressions synthesized
      * by the engine's auto-normalization. It resolves the owning premise
-     * internally, applies the patch in place, and marks the expression
+     * internally, replaces the expression with a patched copy, and marks it
      * dirty — callers cannot patch without marking (stale checksum) or mark
-     * without patching (no-op). The argument then treats the patch as a
-     * change like any other: its cached checksums are recomputed on the next
-     * read, its reactive snapshot is rebuilt for that premise, and its
-     * subscribers are notified. A field whose value is `undefined` is
+     * without patching (no-op). An expression object read before the call
+     * keeps its old fields; read it again to see the new ones. The argument
+     * then treats the patch as a change like any other: its cached checksums
+     * are recomputed on the next read, its reactive snapshot is rebuilt for
+     * that premise, its subscribers are notified, and a patch that fails is
+     * undone. A field whose value is `undefined` is
      * **deleted** rather than assigned, so clearing one restores the shape and
      * the checksum the entity had before it was set.
      *
@@ -2280,16 +2326,28 @@ export class ArgumentEngine<
                 `Expression "${expressionId}" not found in any premise.`
             )
         }
-        pm.patchAndMarkExpression(expressionId, fields)
-        // The premise marks only itself, so the argument records the change
-        // as any other premise mutation does: the premise's checksums are
-        // brought up to date before anyone is told, then the argument's
-        // cached checksums and revision, its reactive snapshot, and its
-        // subscribers.
-        pm.flushChecksums()
-        this.markDirty()
-        this.reactiveDirty.premiseIds.add(pm.getId())
-        this.notifySubscribers()
+        const previous = pm.getExpression(expressionId)!
+        const observed = this.captureObservableState()
+        const undo = (): void => {
+            pm.replaceExpression(previous)
+            this.markDirty()
+            this.restoreObservableState(observed)
+        }
+        this.undoingOnError(
+            () => {
+                pm.patchAndMarkExpression(expressionId, fields)
+                // The premise marks only itself, so the argument records the
+                // change as any other premise mutation does: the premise's
+                // checksums are brought up to date before anyone is told,
+                // then the argument's cached checksums and revision, its
+                // reactive snapshot, and its subscribers.
+                pm.flushChecksums()
+                this.markDirty()
+                this.reactiveDirty.premiseIds.add(pm.getId())
+                this.notifySubscribers()
+            },
+            new Map([[undo, undo]])
+        )
     }
 
     /**
@@ -3003,23 +3061,15 @@ export class ArgumentEngine<
             }
             this.markDirty()
             if (observed) {
-                this.cachedReactiveSnapshot = observed.cachedReactiveSnapshot
-                this.reactiveDirty = {
-                    ...observed.reactiveDirty,
-                    premiseIds: new Set(observed.reactiveDirty.premiseIds),
-                }
-                if (this.deliveries === observed.deliveries) {
-                    this.notificationOwed = observed.notificationOwed
-                    return
-                }
-            } else {
-                this.reactiveDirty = {
-                    argument: true,
-                    variables: true,
-                    roles: true,
-                    premiseIds: new Set(),
-                    allPremises: true,
-                }
+                this.restoreObservableState(observed)
+                return
+            }
+            this.reactiveDirty = {
+                argument: true,
+                variables: true,
+                roles: true,
+                premiseIds: new Set(),
+                allPremises: true,
             }
             this.notifySubscribers()
         })

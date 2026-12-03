@@ -623,6 +623,155 @@ describe("ArgumentEngine setExtras", () => {
 
         expect(engine.getExtras()).toEqual({ title: "before" })
     })
+
+    it("notifies no one when refused before anyone was told", () => {
+        const engine = new ArgumentEngine(ARG, aLib(), {
+            checksumConfig: { argumentFields: new Set(["id", "title"]) },
+        })
+        engine.setExtras({ title: "before" })
+        const reactive = engine.getSnapshot()
+        const counter = countCalls(engine)
+
+        // A checksum cannot be computed from a bigint.
+        expect(() => engine.setExtras({ title: 1n })).toThrow(TypeError)
+
+        expect(counter.calls).toBe(0)
+        expect(engine.getSnapshot()).toBe(reactive)
+        expect(engine.getExtras()).toEqual({ title: "before" })
+    })
+})
+
+describe("ArgumentEngine ensureClaimBoundVariable", () => {
+    it("is undone when a subscriber throws", () => {
+        const { engine } = permissiveEngine()
+        const before = engine.snapshot()
+        const seenBefore = engine.getSnapshot()
+        engine.subscribe(() => {
+            if (engine.getVariables().length > 0) {
+                throw new Error("subscriber failed")
+            }
+        })
+
+        expect(() => engine.ensureClaimBoundVariable("claim-default")).toThrow(
+            "subscriber failed"
+        )
+
+        expect(engine.snapshot()).toEqual(before)
+        expect(engine.getSnapshot()).toEqual(seenBefore)
+    })
+
+    it("is undone with the edit a subscriber made it during", () => {
+        const { engine } = permissiveEngine()
+        const { result: p1 } = engine.createPremiseWithId("p1")
+        const { result: p2 } = engine.createPremiseWithId("p2")
+        const before = engine.snapshot()
+        const seenBefore = engine.getSnapshot()
+        let changed = false
+        engine.subscribe(() => {
+            if (changed) return
+            changed = true
+            const { id } = engine.ensureClaimBoundVariable("claim-default")
+            p2.addExpression(makeVarExpr("x", id, { premiseId: "p2" }))
+            throw new Error("subscriber failed")
+        })
+
+        expect(() => p1.updateExtras({ label: "x" })).toThrow(
+            "subscriber failed"
+        )
+
+        expect(engine.snapshot()).toEqual(before)
+        expect(engine.getSnapshot()).toEqual(seenBefore)
+    })
+})
+
+describe("ArgumentEngine patchExpressionAppFields", () => {
+    /** p1 is V, its expression "x", and p2 is empty. */
+    function engineWithExpression(): ArgumentEngine {
+        const { engine } = permissiveEngine()
+        engine.addVariable(makeVar("v", "V"))
+        const { result: p1 } = engine.createPremiseWithId("p1")
+        p1.addExpression(makeVarExpr("x", "v", { premiseId: "p1" }))
+        engine.createPremiseWithId("p2")
+        return engine
+    }
+
+    function isMarked(engine: ArgumentEngine): boolean {
+        return "enthymeme" in engine.getExpression("x")!
+    }
+
+    it("shows the new fields to a caller who reads the expression again", () => {
+        const engine = engineWithExpression()
+
+        engine.patchExpressionAppFields("x", { enthymeme: true })
+
+        expect(engine.getExpression("x")).toMatchObject({ enthymeme: true })
+        expect(engine.getSnapshot().premises.p1.expressions.x).toMatchObject({
+            enthymeme: true,
+        })
+    })
+
+    it("leaves a snapshot taken before it as it was", () => {
+        const engine = engineWithExpression()
+        const before = engine.snapshot()
+
+        engine.patchExpressionAppFields("x", { enthymeme: true })
+        engine.rollback(before)
+
+        expect(isMarked(engine)).toBe(false)
+    })
+
+    it("is undone when a subscriber throws", () => {
+        const engine = engineWithExpression()
+        const checksum = engine.combinedChecksum()
+        const seenBefore = structuredClone(engine.getSnapshot())
+        engine.subscribe(() => {
+            if (isMarked(engine)) throw new Error("subscriber failed")
+        })
+
+        expect(() =>
+            engine.patchExpressionAppFields("x", { enthymeme: true })
+        ).toThrow("subscriber failed")
+
+        expect(isMarked(engine)).toBe(false)
+        expect(engine.combinedChecksum()).toBe(checksum)
+        expect(engine.getSnapshot()).toEqual(seenBefore)
+    })
+
+    const laterChanges: [string, (engine: ArgumentEngine) => void][] = [
+        ["on its own", () => undefined],
+        [
+            "followed by the removal of the expression",
+            (engine) => engine.getPremise("p1")!.removeExpression("x", true),
+        ],
+        [
+            "followed by a change to the whole argument",
+            (engine) => engine.removePremise("p1"),
+        ],
+    ]
+
+    describe.each(["p1", "p2"])("is undone with a failed edit to %s", (id) => {
+        it.each(laterChanges)("%s", (_title, changeLater) => {
+            const engine = engineWithExpression()
+            const checksum = engine.combinedChecksum()
+            const seenBefore = structuredClone(engine.getSnapshot())
+            let changed = false
+            engine.subscribe(() => {
+                if (changed) return
+                changed = true
+                engine.patchExpressionAppFields("x", { enthymeme: true })
+                changeLater(engine)
+                throw new Error("subscriber failed")
+            })
+
+            expect(() =>
+                engine.getPremise(id)!.updateExtras({ label: "x" })
+            ).toThrow("subscriber failed")
+
+            expect(isMarked(engine)).toBe(false)
+            expect(engine.combinedChecksum()).toBe(checksum)
+            expect(engine.getSnapshot()).toEqual(seenBefore)
+        })
+    })
 })
 
 describe("ArgumentEngine removePremise detaches the premise object", () => {
@@ -1037,6 +1186,86 @@ describe("a failed premise edit restores the other premises", () => {
                 expect(
                     changes.expressions?.removed.map(({ id }) => id).sort()
                 ).toEqual(["n1", "n2"])
+            }
+        )
+
+        it("is undone after an earlier one to the same premise succeeded", () => {
+            const engine = loadWithRepeatedId()
+            engine.setBehavior("permissive")
+            const p1 = engine.getPremise("p1")!
+            let tried = false
+            let before: unknown
+            let after: unknown
+            engine.subscribe(() => {
+                if (tried) return
+                tried = true
+                p1.updateExtras({ label: "first" })
+                engine.setBehavior("assistive")
+                before = engine.snapshot()
+                expect(() => p1.updateExtras({ label: "second" })).toThrow(
+                    /S-10/
+                )
+                after = engine.snapshot()
+            })
+
+            const { changes } = p1.updateExtras({ label: "x" })
+
+            expect(after).toEqual(before)
+            expect(p1.getExtras()).toEqual({ label: "first" })
+            expect(changes.expressions?.removed.map(({ id }) => id)).toEqual(
+                expect.arrayContaining(["n1", "n2"])
+            )
+        })
+
+        const earlierChanges: [string, (engine: ArgumentEngine) => void][] = [
+            [
+                "another subscriber",
+                (engine) =>
+                    engine.getPremise("p1")!.updateExtras({ label: "first" }),
+            ],
+            [
+                "normalization after an edit to another premise",
+                (engine) => {
+                    engine.setBehavior("assistive")
+                    editP3(engine)
+                    engine.setBehavior("permissive")
+                },
+            ],
+            ["a normalize call", (engine) => engine.normalize()],
+        ]
+
+        it.each(earlierChanges)(
+            "is undone after %s changed the same premise",
+            (_title, change) => {
+                const engine = loadUnnormalized()
+                engine.setBehavior("permissive")
+                const p1 = engine.getPremise("p1")!
+                let step = 0
+                let before: unknown
+                let after: unknown
+                engine.subscribe(() => {
+                    if (step !== 0) return
+                    step = 1
+                    change(engine)
+                    step = 2
+                })
+                engine.subscribe(() => {
+                    if (p1.getExtras().label === "refused") {
+                        throw new Error("subscriber failed")
+                    }
+                    if (step !== 2) return
+                    step = 3
+                    before = engine.snapshot()
+                    expect(() => p1.updateExtras({ label: "refused" })).toThrow(
+                        "subscriber failed"
+                    )
+                    after = engine.snapshot()
+                })
+
+                p1.updateExtras({ label: "x" })
+
+                expect(step).toBe(3)
+                expect(after).toEqual(before)
             }
         )
 

@@ -1392,16 +1392,19 @@ export class PremiseEngine<
     }
 
     /**
-     * Internal helper: mutates an expression in place and marks it dirty.
-     * Used by `ArgumentEngine.patchExpressionAppFields` to implement the
-     * atomic patch-and-mark contract without reaching into internals from
-     * outside the engine.
+     * Internal helper: replaces an expression with a patched copy and marks
+     * it dirty. The old object is left as it was, since copies kept for
+     * undoing an edit, and snapshots callers hold, share it. Used by
+     * `ArgumentEngine.patchExpressionAppFields` to implement the atomic
+     * patch-and-mark contract without reaching into internals from outside
+     * the engine.
      *
      * @internal
      */
     patchAndMarkExpression(expressionId: string, fields: Partial<TExpr>): void {
         const expr = this.expressions.getExpression(expressionId)
         if (expr) {
+            const patched: Record<string, unknown> = { ...expr }
             // An `undefined` value deletes the key rather than assigning it.
             // `Object.assign` would leave the key present holding `undefined`,
             // which is checksum-safe and JSON-safe on its own but makes
@@ -1409,13 +1412,23 @@ export class PremiseEngine<
             // `undefined` into `null` then flips a field from absent to
             // present, changing the entity's checksum. Clearing a field has to
             // restore the shape it had before it was set.
-            const target = expr as Record<string, unknown>
             for (const [key, value] of Object.entries(fields)) {
-                if (value === undefined) delete target[key]
-                else target[key] = value
+                if (value === undefined) delete patched[key]
+                else patched[key] = value
             }
+            this.replaceExpression(patched as TExpr)
         }
-        this.expressions.markExpressionDirty(expressionId)
+    }
+
+    /**
+     * Internal helper: stores `expression` in place of the one with its id
+     * and marks it dirty. Not for a change of its parent or position,
+     * which the child indexes also record.
+     *
+     * @internal
+     */
+    replaceExpression(expression: TExpr): void {
+        this.expressions.replaceExpression(expression)
         this.markDirty()
     }
 

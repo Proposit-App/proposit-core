@@ -257,6 +257,16 @@ export class ExpressionManager<
     }
 
     /**
+     * Stores `expression` in place of the one with the same id and marks it
+     * dirty. Updates no child index, so its parent and position must be the
+     * same.
+     */
+    public replaceExpression(expression: TExpr): void {
+        this.expressions.set(expression.id, expression)
+        this.markExpressionDirty(expression.id)
+    }
+
+    /**
      * Recomputes `descendantChecksum` and `combinedChecksum` for all dirty
      * expressions, processing bottom-up (deepest first) so that children
      * are up-to-date before their parents are computed.
