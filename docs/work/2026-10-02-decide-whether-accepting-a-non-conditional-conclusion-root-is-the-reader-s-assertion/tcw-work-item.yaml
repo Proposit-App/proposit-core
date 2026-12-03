@@ -1,6 +1,6 @@
 tcw-version: 4.0.0
 title: Only conditionals infer, and a reader's values always win
-stage: plan
+stage: implement
 priority: medium
 effort: low
 complexity: medium
