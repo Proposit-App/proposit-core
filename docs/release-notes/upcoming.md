@@ -208,8 +208,8 @@
   It used to write the new fields into the expression object itself, so they
   also appeared in a `snapshot()` taken earlier, and rolling back to that
   snapshot kept them. It now replaces the expression. If you keep an
-  expression object from `getExpression`, call `getExpression` again after
-  the patch to see the new fields.
+  expression object from `getExpression`, or from an edit's `result`, call
+  `getExpression` again after the patch to see the new fields.
 - **Subscribers hear about a failed edit only if they heard about the
   change.** An edit that was refused before it changed anything, and a
   `rollback` that was itself refused, used to notify subscribers and give

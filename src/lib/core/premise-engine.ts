@@ -194,8 +194,9 @@ export class PremiseEngine<
      * True once the premise this object stands for has been removed from
      * the argument that held it, by `removePremise` or by a rollback to a
      * state without it. A detached premise refuses every edit with a
-     * `DetachedPremiseError`, and its reads keep describing the premise as it was when it
-     * left. A premise engine built on its own is never detached.
+     * `DetachedPremiseError`, and its reads keep describing the premise as
+     * it was when it left. A premise engine built on its own is never
+     * detached.
      */
     public get detached(): boolean {
         return this.removedFromArgument

@@ -554,9 +554,9 @@ export interface TPremiseIdentity<
     /**
      * True once the premise this object stands for has been removed from
      * the argument that held it, by `removePremise` or by a rollback to a
-     * state without it. A detached premise throws
-     * `DetachedPremiseError` on every edit; its reads keep describing the premise as it was when
-     * it left. A premise kept by a rollback, or restored by a failed edit's
+     * state without it. A detached premise throws `DetachedPremiseError` on
+     * every edit; its reads keep describing the premise as it was when it
+     * left. A premise kept by a rollback, or restored by a failed edit's
      * rollback, is not detached, and neither is a premise engine built on
      * its own.
      */
