@@ -1,6 +1,6 @@
 tcw-version: 4.3.0
 title: Make an accepted if-and-only-if infer in both directions
-stage: spec
+stage: plan
 priority: medium
 tags:
 - product
