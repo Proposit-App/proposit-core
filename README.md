@@ -827,7 +827,7 @@ const result = richArg.evaluate({
 
 The engine enforces invariants at two levels:
 
-- **Mutation-time throws** for **Structural-tier** rules (S-1..S-15 — see `docs/Proposit_Grammar.md` §3.1). Mutations on `ArgumentEngine` / `PremiseEngine` reject Structural violations with a thrown error.
+- **Mutation-time throws** for **Structural-tier** rules (S-1..S-15 — see `docs/Proposit_Grammar.md` §3.1). Mutations on `ArgumentEngine` / `PremiseEngine` reject Structural violations with a thrown error. A mutation that throws, for this or any other reason, is undone completely before the error reaches the caller, and premise objects the caller holds stay valid.
 - **Validation-time violations** for everything else. `engine.validate('evaluable' | 'derivable' | 'presentable')` returns `readonly TViolation[]` covering tiers up to the requested level. Mutations **never** throw on Evaluable, Derivable, or Presentable issues — they surface through `validate(tier)` and can be addressed by the AN post-hook (`assistive` behavior) or by user-initiated repair primitives.
 
 The tables below list invalid constructions and what happens.
@@ -898,16 +898,17 @@ In v1.0 the engine no longer throws on non-`not` operators placed as direct chil
 
 ### Premises — Structural (thrown on mutation)
 
-| Invalid construction                                                              | What happens / error code                              |
-| --------------------------------------------------------------------------------- | ------------------------------------------------------ |
-| Duplicate premise ID                                                              | Throws — S-10                                          |
-| Adding a second root expression (`parentId: null`) to a premise                   | Throws                                                 |
-| `createPremise({ type: "derivation" })` without `derivedClaimId`                  | Throws — `CREATE_DERIVATION_REQUIRES_DERIVED_CLAIM_ID` |
-| `createPremise({ type: "derivation", derivedClaimId })` when claim not in library | Throws — `CREATE_DERIVATION_CLAIM_NOT_FOUND`           |
-| `retargetDerivationPremise(premiseId, claimId)` when claim not in library         | Throws — `CREATE_DERIVATION_CLAIM_NOT_FOUND`           |
-| Setting a derivation premise's root operator to `and`/`or`/`not`/`formula`        | Throws — S-14 (`DERIVATION_ROOT_OPERATOR_INVALID`)     |
-| `ensureClaimBoundVariable(claimId)` when the claim is not in the library          | Throws — `CLAIM_NOT_FOUND`                             |
-| Restoring a pre-v0.11 snapshot whose premises lack the `type` field               | Throws — `LEGACY_PREMISE_MISSING_TYPE`                 |
+| Invalid construction                                                                | What happens / error code                              |
+| ----------------------------------------------------------------------------------- | ------------------------------------------------------ |
+| Duplicate premise ID                                                                | Throws — S-10                                          |
+| Adding a second root expression (`parentId: null`) to a premise                     | Throws                                                 |
+| `createPremise({ type: "derivation" })` without `derivedClaimId`                    | Throws — `CREATE_DERIVATION_REQUIRES_DERIVED_CLAIM_ID` |
+| `createPremise({ type: "derivation", derivedClaimId })` when claim not in library   | Throws — `CREATE_DERIVATION_CLAIM_NOT_FOUND`           |
+| `retargetDerivationPremise(premiseId, claimId)` when claim not in library           | Throws — `CREATE_DERIVATION_CLAIM_NOT_FOUND`           |
+| Setting a derivation premise's root operator to `and`/`or`/`not`/`formula`          | Throws — S-14 (`DERIVATION_ROOT_OPERATOR_INVALID`)     |
+| `ensureClaimBoundVariable(claimId)` when the claim is not in the library            | Throws — `CLAIM_NOT_FOUND`                             |
+| Restoring a pre-v0.11 snapshot whose premises lack the `type` field                 | Throws — `LEGACY_PREMISE_MISSING_TYPE`                 |
+| Editing a premise object after its premise left the argument (`detached` is `true`) | Throws — the premise can no longer be changed          |
 
 In v1.0 there is no `ManagedDerivationPremiseEngine` subclass — derivation-premise canonical shape is enforced via the Derivable-tier rules (D-1..D-6, surfaced through `validate('derivable')`) and the new Evaluable rule E-6 (claim-derivation pairing, cardinality ≤ 1). Mutations on derivation premises go through the regular `PremiseEngine` and never throw on Derivable issues — they surface via `validate(tier)` and can be cleaned up by AN (assistive mode) or repair primitives.
 
@@ -980,11 +981,11 @@ A response carries `respondsTo` and answers that argument through links (see `do
 
 These are not errors — they're intentional structural maintenance:
 
-| Trigger                      | Cascade behavior                                                                                                                                                                                                                                                                                       |
-| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `removeVariable(id)`         | All expressions referencing the variable are deleted across all premises, triggering operator collapse                                                                                                                                                                                                 |
-| `removePremise(id)`          | All variables bound to the premise are removed (which cascades to their expressions). If the premise was the conclusion, the conclusion becomes unset.                                                                                                                                                 |
-| `removeExpression(id, true)` | The expression's subtree is deleted. In `assistive` behavior, ancestor operators with 0 remaining children are then deleted and operators with 1 remaining child promote that child into their slot (operator collapse); in `permissive` behavior they are left for `validate('evaluable')` to report. |
+| Trigger                      | Cascade behavior                                                                                                                                                                                                                                                                                                                                                                              |
+| ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `removeVariable(id)`         | All expressions referencing the variable are deleted across all premises, triggering operator collapse                                                                                                                                                                                                                                                                                        |
+| `removePremise(id)`          | All variables bound to the premise are removed (which cascades to their expressions). If the premise was the conclusion of a standard argument, the remaining premise with the lowest id becomes the conclusion (none remain: the conclusion becomes unset; a response promotes nothing). The removed premise's object is detached: it still answers reads, and every edit through it throws. |
+| `removeExpression(id, true)` | The expression's subtree is deleted. In `assistive` behavior, ancestor operators with 0 remaining children are then deleted and operators with 1 remaining child promote that child into their slot (operator collapse); in `permissive` behavior they are left for `validate('evaluable')` to report.                                                                                        |
 
 ### Engine behavior (`assistive` vs `permissive`)
 

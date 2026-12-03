@@ -168,7 +168,7 @@ engine.bindVariableToPremise({
 ## Premises
 
 - `createPremise(options?)` and `createPremiseWithId(id, options?)` take `{ type?: "freeform" | "derivation", derivedClaimId?, extras?, symbol? }`. They return `{ result: PremiseEngine, changes }`.
-- `removePremise(id)` also removes the variables bound to that premise and the expressions using them. If the removed premise was the conclusion, no conclusion is set afterwards.
+- `removePremise(id)` also removes the variables bound to that premise and the expressions using them. If the removed premise was the conclusion of a standard argument, the remaining premise with the lowest id becomes the conclusion; with none left, no conclusion is set. The removed premise's `PremiseEngine` is detached: its `detached` property is `true`, it still answers reads, and every edit through it throws.
 - `getPremise(id)`, `listPremises()`, `listPremiseIds()`.
 - On a `PremiseEngine`:
     - `getPremiseType()` returns `"freeform"` or `"derivation"`;

@@ -36,6 +36,11 @@ import type { TPremiseEngineSnapshot } from "../premise-engine.js"
 
 /**
  * Single-premise expression tree mutations.
+ *
+ * Every method here throws when the premise is detached (see
+ * `TPremiseIdentity.detached`). A mutation that throws for any reason is
+ * undone completely: the premise, its checksums and the argument's
+ * expression index are left as they were before the call.
  */
 export interface TExpressionMutations<
     TArg extends TCoreArgument = TCoreArgument,
@@ -546,6 +551,16 @@ export interface TPremiseIdentity<
      */
     getId(): string
     /**
+     * True once the premise this object stands for has been removed from
+     * the argument that held it, by `removePremise` or by a rollback to a
+     * state without it. A detached premise throws on every edit, naming
+     * this property; its reads keep describing the premise as it was when
+     * it left. A premise kept by a rollback, or restored by a failed edit's
+     * rollback, is not detached, and neither is a premise engine built on
+     * its own.
+     */
+    readonly detached: boolean
+    /**
      * Returns a serializable premise representation containing only
      * identity/metadata and checksum. Use `getRootExpressionId()`,
      * `getExpressions()`, `getReferencedVariableIds()` for runtime state.
@@ -564,6 +579,7 @@ export interface TPremiseIdentity<
      *
      * @param extras - The new extras record.
      * @returns The new extras record and a changeset with the modified premise.
+     * @throws {Error} If the premise is detached.
      */
     setExtras(
         extras: Record<string, unknown>
@@ -573,6 +589,7 @@ export interface TPremiseIdentity<
      *
      * @param updates - Key-value pairs to merge into the current extras.
      * @returns The merged extras record and a changeset with the modified premise.
+     * @throws {Error} If the premise is detached.
      */
     updateExtras(
         updates: Record<string, unknown>

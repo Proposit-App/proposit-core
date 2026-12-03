@@ -16,7 +16,14 @@ import type { TExpressionInput } from "../../src/lib/core/expression-manager"
 import { DEFAULT_CHECKSUM_CONFIG } from "../../src/lib/checksum-config"
 import type { TOptionalChecksum } from "../../src/lib/schemata/shared"
 import { DEFAULT_POSITION_CONFIG } from "../../src/lib/utils/position"
-import { ARG, aLib } from "./fixtures"
+import {
+    ARG,
+    aLib,
+    makeOpExpr,
+    makePremise,
+    makeVar,
+    makeVarExpr,
+} from "./fixtures"
 
 describe("ExpressionManager — snapshot and fromSnapshot", () => {
     it("round-trips an empty manager", () => {
@@ -477,6 +484,240 @@ describe("PremiseEngine — snapshot and fromSnapshot", () => {
         const { result: removed } =
             restored.deleteExpressionsUsingVariable("v1")
         expect(removed.length).toBeGreaterThan(0)
+    })
+})
+
+describe("VariableManager — resetting in place from a snapshot", () => {
+    const variable = (id: string, symbol: string) => ({
+        id,
+        argumentId: "arg-1",
+        argumentVersion: 1,
+        claimId: "claim-default",
+        claimVersion: 0,
+        symbol,
+        checksum: "",
+    })
+
+    it("resets a variable store in place to what fromSnapshot builds", () => {
+        const source = new VariableManager({
+            checksumConfig: { variableFields: new Set(["id", "symbol"]) },
+        })
+        source.addVariable(variable("v2", "Q"))
+        source.addVariable(variable("v3", "R"))
+        const snap = source.snapshot()
+
+        const vm = new VariableManager()
+        vm.addVariable(variable("v1", "P"))
+        vm.resetFromSnapshot(snap)
+
+        const fresh = VariableManager.fromSnapshot(snap)
+        expect(vm.snapshot()).toEqual(fresh.snapshot())
+        expect(vm.validate()).toEqual(fresh.validate())
+        expect(vm.hasVariable("v1")).toBe(false)
+        expect(vm.getVariableBySymbol("P")).toBeUndefined()
+        expect(vm.getVariableBySymbol("R")?.id).toBe("v3")
+    })
+})
+
+describe("PremiseEngine — resetting in place from a snapshot", () => {
+    it("resets a premise in place to what fromSnapshot builds", () => {
+        const eng = new ArgumentEngine(ARG, aLib(), { behavior: "permissive" })
+        eng.addVariable(makeVar("v1", "P"))
+        eng.addVariable(makeVar("v2", "Q"))
+        const { result: pe } = eng.createPremiseWithId("p1")
+        const expr = (
+            id: string,
+            fields: Record<string, unknown>
+        ): TExpressionInput =>
+            ({
+                id,
+                argumentId: ARG.id,
+                argumentVersion: ARG.version,
+                premiseId: "p1",
+                ...fields,
+            }) as unknown as TExpressionInput
+        pe.addExpression(
+            expr("op1", {
+                type: "operator",
+                operator: "and",
+                parentId: null,
+                position: 0,
+            })
+        )
+        pe.addExpression(
+            expr("e1", {
+                type: "variable",
+                variableId: "v1",
+                parentId: "op1",
+                position: 0,
+            })
+        )
+        pe.addExpression(
+            expr("e2", {
+                type: "variable",
+                variableId: "v2",
+                parentId: "op1",
+                position: 1,
+            })
+        )
+        const target = pe.snapshot()
+        pe.removeExpression("op1", true)
+        pe.addExpression(
+            expr("e3", {
+                type: "variable",
+                variableId: "v2",
+                parentId: null,
+                position: 0,
+            })
+        )
+        const other = pe.snapshot()
+
+        const variables = VariableManager.fromSnapshot(eng.snapshot().variables)
+        const index = new Map<string, string>()
+        const reset = PremiseEngine.fromSnapshot(other, ARG, variables)
+        const otherChecksum = reset.combinedChecksum()
+        reset.resetFromSnapshot(target, ARG, variables, index)
+
+        const freshIndex = new Map<string, string>()
+        const fresh = PremiseEngine.fromSnapshot(
+            target,
+            ARG,
+            variables,
+            freshIndex
+        )
+        // Checksums are read before anything flushes them, so a reset that
+        // kept the previous state's cached values would show here.
+        expect(reset.combinedChecksum()).not.toBe(otherChecksum)
+        expect(reset.combinedChecksum()).toBe(fresh.combinedChecksum())
+        expect(reset.checksum()).toBe(fresh.checksum())
+        expect(reset.snapshot()).toEqual(fresh.snapshot())
+        expect(reset.getExpressions()).toEqual(fresh.getExpressions())
+        expect(reset.getRootExpressionId()).toBe("op1")
+        expect(reset.getReferencedVariableIds()).toEqual(
+            fresh.getReferencedVariableIds()
+        )
+        expect([...index.keys()].sort()).toEqual(["e1", "e2", "op1"])
+        expect(reset.deleteExpressionsUsingVariable("v1").result).toHaveLength(
+            1
+        )
+    })
+})
+
+describe("PremiseEngine — detached", () => {
+    function attachedPremise() {
+        const eng = new ArgumentEngine(ARG, aLib(), { behavior: "permissive" })
+        eng.addVariable(makeVar("v1", "P"))
+        eng.addVariable(makeVar("v2", "Q"))
+        const { result: source } = eng.createPremiseWithId("p1")
+        source.addExpression(makeVarExpr("e1", "v1", { premiseId: "p1" }))
+        const variables = VariableManager.fromSnapshot(eng.snapshot().variables)
+        const index = new Map<string, string>()
+        const pe = PremiseEngine.fromSnapshot(
+            source.snapshot(),
+            ARG,
+            variables,
+            index
+        )
+        return { pe, variables, index }
+    }
+
+    const expression = (id: string, fields: Record<string, unknown>) =>
+        ({
+            id,
+            argumentId: ARG.id,
+            argumentVersion: ARG.version,
+            premiseId: "p1",
+            ...fields,
+        }) as never
+
+    it("a standalone premise engine is not detached", () => {
+        expect(attachedPremise().pe.detached).toBe(false)
+        expect(makePremise().detached).toBe(false)
+    })
+
+    it("a detached premise refuses every edit", () => {
+        const { pe, index } = attachedPremise()
+        pe.detach()
+        expect(pe.detached).toBe(true)
+        const before = pe.snapshot()
+        const indexBefore = [...index.entries()]
+        const variableExpr = expression("x1", {
+            type: "variable",
+            variableId: "v2",
+            parentId: null,
+        })
+        const edits: [string, () => unknown][] = [
+            [
+                "addExpression",
+                () =>
+                    pe.addExpression(
+                        makeVarExpr("x1", "v2", { premiseId: "p1" })
+                    ),
+            ],
+            ["appendExpression", () => pe.appendExpression(null, variableExpr)],
+            [
+                "addExpressionRelative",
+                () => pe.addExpressionRelative("e1", "after", variableExpr),
+            ],
+            [
+                "insertExpression",
+                () =>
+                    pe.insertExpression(
+                        makeOpExpr("x2", "not", { premiseId: "p1" }),
+                        "e1"
+                    ),
+            ],
+            [
+                "updateExpression",
+                () => pe.updateExpression("e1", { variableId: "v2" }),
+            ],
+            ["removeExpression", () => pe.removeExpression("e1", true)],
+            ["reparentExpression", () => pe.reparentExpression("e1", "e1", 0)],
+            [
+                "wrapExpression",
+                () =>
+                    pe.wrapExpression(
+                        expression("x3", {
+                            type: "operator",
+                            operator: "and",
+                            parentId: null,
+                        }),
+                        variableExpr,
+                        "e1"
+                    ),
+            ],
+            ["wrapInFormula", () => pe.wrapInFormula("e1", "x4")],
+            ["toggleNegation", () => pe.toggleNegation("e1")],
+            ["changeOperator", () => pe.changeOperator("e1", "or")],
+            [
+                "deleteExpressionsUsingVariable",
+                () => pe.deleteExpressionsUsingVariable("v1"),
+            ],
+            ["setExtras", () => pe.setExtras({ label: "x" })],
+            ["updateExtras", () => pe.updateExtras({ label: "x" })],
+            ["loadExpressions", () => pe.loadExpressions([])],
+        ]
+        for (const [name, edit] of edits) {
+            expect(edit, name).toThrow(/detached property is true/)
+            expect(pe.snapshot(), name).toEqual(before)
+        }
+        expect([...index.entries()]).toEqual(indexBefore)
+    })
+
+    it("a detached premise keeps answering reads", () => {
+        const { pe, variables } = attachedPremise()
+        const reads = () => ({
+            id: pe.getId(),
+            data: pe.toPremiseData(),
+            expressions: pe.getExpressions(),
+            variables: pe.getVariables(),
+            checksum: pe.checksum(),
+        })
+        const before = reads()
+        pe.detach()
+        expect(reads()).toEqual(before)
+        variables.removeVariable("v1")
+        expect(pe.getVariables()).toEqual(before.variables)
     })
 })
 

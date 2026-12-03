@@ -133,6 +133,12 @@ export class PremiseEngine<
     private variableIdsCallback?: () => Set<string>
     private argumentValidateCallback?: () => TInvariantValidationResult
     private insideValidation = false
+    // How many times this premise has told its argument it changed; see
+    // `announceMutation`.
+    private mutationAnnouncements = 0
+    // Set by `detach` when the argument drops this premise; read through the
+    // public `detached` getter.
+    private removedFromArgument = false
 
     constructor(
         premise: TOptionalChecksum<TPremise>,
@@ -166,6 +172,47 @@ export class PremiseEngine<
      */
     public getPositionConfig(): TCorePositionConfig {
         return this.expressions.getPositionConfig()
+    }
+
+    /**
+     * True once the premise this object stands for has been removed from
+     * the argument that held it, by `removePremise` or by a rollback to a
+     * state without it. A detached premise refuses every edit with an
+     * error, and its reads keep describing the premise as it was when it
+     * left. A premise engine built on its own is never detached.
+     */
+    public get detached(): boolean {
+        return this.removedFromArgument
+    }
+
+    /**
+     * Cuts this premise engine off from the argument that held it: it gets
+     * its own copy of the variables as they are now, stops using the
+     * argument's expression index and callbacks, and refuses every edit
+     * from then on. Called by the owning `ArgumentEngine` when the premise
+     * leaves it. Detaching twice does nothing.
+     *
+     * @internal
+     */
+    public detach(): void {
+        if (this.removedFromArgument) return
+        this.variables = VariableManager.fromSnapshot(this.variables.snapshot())
+        this.expressionIndex = undefined
+        this.onMutate = undefined
+        this.mutationFollowUp = undefined
+        this.circularityCheck = undefined
+        this.emptyBoundPremiseCheck = undefined
+        this.variableIdsCallback = undefined
+        this.argumentValidateCallback = undefined
+        this.removedFromArgument = true
+    }
+
+    private assertAttached(): void {
+        if (this.removedFromArgument) {
+            throw new Error(
+                `Premise "${this.premise.id}" is no longer part of its argument (its detached property is true): it was removed and can no longer be changed.`
+            )
+        }
     }
 
     public setOnMutate(callback: (() => void) | undefined): void {
@@ -265,31 +312,60 @@ export class PremiseEngine<
             }
         }
         this.rebuildVariableIndex()
+        this.markDirty()
     }
 
+    /**
+     * Runs an edit, then the argument's check (or this premise's own when it
+     * has no argument). When the edit throws anything, or the check fails,
+     * the premise is put back as it was before the edit and the error is
+     * rethrown. An error from a nested step, such as normalization editing
+     * another premise, is undone here too. If the attempt had already told
+     * the argument about a change, the argument is told again, so its
+     * subscribers see the change taken back.
+     */
     protected withValidation<T>(fn: () => T): T {
+        this.assertAttached()
         if (this.insideValidation) {
             return fn()
         }
         const snap = this.premiseSnapshot()
+        const announcedBefore = this.mutationAnnouncements
+        const undo = (): void => {
+            this.restoreFromPremiseSnapshot(snap)
+            if (this.mutationAnnouncements !== announcedBefore) {
+                this.announceMutation()
+            }
+        }
         this.insideValidation = true
         try {
-            const result = fn()
+            let result: T
+            try {
+                result = fn()
+            } catch (e) {
+                undo()
+                throw e
+            }
             const validation =
                 this.argumentValidateCallback?.() ?? this.validate()
             if (!validation.ok) {
-                this.restoreFromPremiseSnapshot(snap)
+                undo()
                 throw new InvariantViolationError(validation.violations)
             }
             return result
-        } catch (e) {
-            if (!(e instanceof InvariantViolationError)) {
-                this.restoreFromPremiseSnapshot(snap)
-            }
-            throw e
         } finally {
             this.insideValidation = false
         }
+    }
+
+    /**
+     * Tells the owning argument that this premise changed, and counts it so
+     * `withValidation` knows whether a failed edit had already said so.
+     */
+    private announceMutation(): void {
+        if (!this.onMutate) return
+        this.mutationAnnouncements++
+        this.onMutate()
     }
 
     /**
@@ -353,7 +429,7 @@ export class PremiseEngine<
                 this.onMutate = savedOnMutate
                 this.mutationFollowUp = savedFollowUp
                 if (removed.length > 0) {
-                    this.onMutate?.()
+                    this.announceMutation()
                     changes = this.followUp(changes)
                 }
 
@@ -537,7 +613,7 @@ export class PremiseEngine<
                     return { result: updated, changes: changeset }
                 }
                 this.markDirty()
-                this.onMutate?.()
+                this.announceMutation()
                 return {
                     result: updated,
                     changes: this.followUp(changeset),
@@ -1397,7 +1473,7 @@ export class PremiseEngine<
             this.flushChecksums()
             collector.modifiedPremise(this.toPremiseData())
 
-            this.onMutate?.()
+            this.announceMutation()
             return {
                 result: this.getExtras(),
                 changes: this.followUp(collector.toChangeset()),
@@ -1584,6 +1660,7 @@ export class PremiseEngine<
      * since restoration paths trust existing data completely.
      */
     public loadExpressions(expressions: TExpressionInput<TExpr>[]): void {
+        this.assertAttached()
         this.expressions.loadExpressions(expressions)
 
         // Rebuild root and variable tracking after bulk load.
@@ -1611,9 +1688,9 @@ export class PremiseEngine<
      * satisfiability search, which evaluates once per row, about an eighth of
      * its time. The callbacks go through wrappers that look the engine's
      * field up on every call, as the methods did, so one replaced mid-call is
-     * honoured and each runs with the engine as `this`. `argument` is the
-     * engine's own object, never replaced. The premise id, root and managers
-     * are read once per call; nothing this library calls changes them.
+     * honoured and each runs with the engine as `this`. The argument, premise
+     * id, root and managers are read once per call; only a rollback or
+     * detaching replaces them, never during a read.
      */
     private asReadContext(): TPremiseReadContext<TExpr, TVar> {
         return {
@@ -1713,41 +1790,86 @@ export class PremiseEngine<
         expressionIndex?: Map<string, string>,
         generateId?: () => string
     ): PremiseEngine<TArg, TPremise, TExpr, TVar> {
-        // Normalize checksumConfig in case the snapshot went through a JSON
-        // round-trip that converted Sets to arrays or empty objects.
-        const normalizedConfig: TLogicEngineOptions | undefined =
-            snapshot.config
-                ? {
-                      ...snapshot.config,
-                      checksumConfig: normalizeChecksumConfig(
-                          snapshot.config.checksumConfig
-                      ),
-                      generateId: generateId ?? snapshot.config.generateId,
-                  }
-                : generateId
-                  ? { generateId }
-                  : snapshot.config
         const pe = new PremiseEngine<TArg, TPremise, TExpr, TVar>(
             snapshot.premise,
             { argument, variables, expressionIndex },
-            normalizedConfig
+            PremiseEngine.snapshotConfig(snapshot, generateId)
         )
-        // Restore expressions from the snapshot
-        pe.expressions = ExpressionManager.fromSnapshot<TExpr>(
+        pe.resetFromSnapshot(
+            snapshot,
+            argument,
+            variables,
+            expressionIndex,
+            generateId
+        )
+        return pe
+    }
+
+    /**
+     * The options a premise restored from `snapshot` runs with: the
+     * snapshot's own, with the checksum config normalized in case the
+     * snapshot went through a JSON round-trip that turned Sets into arrays or
+     * empty objects, and `generateId` taking precedence when given.
+     */
+    private static snapshotConfig(
+        snapshot: TPremiseEngineSnapshot<
+            TCorePremise,
+            TCorePropositionalExpression
+        >,
+        generateId: (() => string) | undefined
+    ): TLogicEngineOptions | undefined {
+        if (snapshot.config) {
+            return {
+                ...snapshot.config,
+                checksumConfig: normalizeChecksumConfig(
+                    snapshot.config.checksumConfig
+                ),
+                generateId: generateId ?? snapshot.config.generateId,
+            }
+        }
+        return generateId ? { generateId } : snapshot.config
+    }
+
+    /**
+     * Puts this premise engine in exactly the state `fromSnapshot` gives a
+     * new one built from the same arguments, keeping only its identity and
+     * the callbacks its argument wired. Its checksums are recomputed on the
+     * next read, and it is no longer detached: a rollback uses this to bring
+     * back a premise the failed edit had removed. `fromSnapshot` itself builds
+     * through this method, so the two cannot drift apart.
+     *
+     * @internal
+     */
+    public resetFromSnapshot(
+        snapshot: TPremiseEngineSnapshot<TPremise, TExpr>,
+        argument: TOptionalChecksum<TArg>,
+        variables: VariableManager<TVar>,
+        expressionIndex?: Map<string, string>,
+        generateId?: () => string
+    ): void {
+        const config = PremiseEngine.snapshotConfig(snapshot, generateId)
+        this.premise = { ...snapshot.premise }
+        this.argument = argument
+        this.checksumConfig = config?.checksumConfig
+        this.variables = variables
+        this.expressionIndex = expressionIndex
+        this.generateId = config?.generateId ?? defaultGenerateId
+        this.expressions = ExpressionManager.fromSnapshot<TExpr>(
             snapshot.expressions,
             generateId
         )
-        // Restore rootExpressionId from snapshot
-        pe.rootExpressionId = snapshot.rootExpressionId
-        // Rebuild the expressionsByVariableId index
-        pe.rebuildVariableIndex()
-        // Populate the shared expression index if provided
+        this.rootExpressionId = snapshot.rootExpressionId
+        this.rebuildVariableIndex()
         if (expressionIndex) {
-            for (const expr of pe.expressions.toArray()) {
-                expressionIndex.set(expr.id, pe.getId())
+            for (const expr of this.expressions.toArray()) {
+                expressionIndex.set(expr.id, this.premise.id)
             }
         }
-        return pe
+        this.checksumDirty = true
+        this.cachedMetaChecksum = undefined
+        this.cachedDescendantChecksum = undefined
+        this.cachedCombinedChecksum = undefined
+        this.removedFromArgument = false
     }
 
     /**
@@ -1763,7 +1885,7 @@ export class PremiseEngine<
         this.markDirty()
         const changes = this.flushAndBuildChangeset(collector)
         this.syncExpressionIndex(changes)
-        this.onMutate?.()
+        this.announceMutation()
         return this.followUp(changes)
     }
 

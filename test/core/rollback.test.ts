@@ -1,0 +1,573 @@
+// Rollback after a failed edit or a call to `rollback`: premise objects a
+// caller holds stay the engine's, a failed edit is undone completely, and
+// subscribers hear about a rollback only when they could have seen what it
+// took back.
+
+import { describe, expect, it } from "vitest"
+import {
+    ArgumentEngine,
+    InvariantViolationError,
+    PremiseEngine,
+} from "../../src/lib/index"
+import type { TArgumentEngineSnapshot } from "../../src/lib/index"
+import type {
+    TInvariantValidationResult,
+    TInvariantViolation,
+} from "../../src/lib/types/validation"
+import type { TClaimLookup } from "../../src/lib/core/interfaces/library.interfaces"
+import { VariableManager } from "../../src/lib/core/variable-manager"
+import { ARG, aLib, makeOpExpr, makeVar, makeVarExpr } from "./fixtures"
+
+const forcedViolation: TInvariantViolation = {
+    code: "TEST_FORCED_FAILURE",
+    message: "forced by the test",
+    entityType: "argument",
+    entityId: ARG.id,
+}
+
+/** An engine whose final check can be made to fail once, on demand. */
+class TestEngine extends ArgumentEngine {
+    public failNextCheck = false
+
+    public override validateInvariants(): TInvariantValidationResult {
+        if (this.failNextCheck) {
+            this.failNextCheck = false
+            return { ok: false, violations: [forcedViolation] }
+        }
+        return super.validateInvariants()
+    }
+
+    public runChecked<T>(fn: () => T): T {
+        return this.withValidation(fn)
+    }
+}
+
+function countCalls(engine: ArgumentEngine): { calls: number } {
+    const counter = { calls: 0 }
+    engine.subscribe(() => {
+        counter.calls++
+    })
+    return counter
+}
+
+function expectSameAsFresh(
+    engine: ArgumentEngine,
+    snapshot: TArgumentEngineSnapshot,
+    claimLibrary: TClaimLookup
+): void {
+    const fresh = ArgumentEngine.fromSnapshot(snapshot, claimLibrary)
+    expect(engine.snapshot()).toEqual(fresh.snapshot())
+    const argument = engine.getArgument()
+    const freshArgument = fresh.getArgument()
+    expect(argument.checksum).toBe(freshArgument.checksum)
+    expect(argument.descendantChecksum).toBe(freshArgument.descendantChecksum)
+    expect(argument.combinedChecksum).toBe(freshArgument.combinedChecksum)
+    const reactive = engine.getSnapshot()
+    const freshReactive = fresh.getSnapshot()
+    expect(reactive).toEqual(freshReactive)
+    expect(Object.keys(reactive.premises)).toEqual(
+        Object.keys(freshReactive.premises)
+    )
+    expect(engine.listPremiseIds()).toEqual(fresh.listPremiseIds())
+    expect(engine.getVariables()).toEqual(fresh.getVariables())
+}
+
+function permissiveEngine(): {
+    engine: TestEngine
+    lib: ReturnType<typeof aLib>
+} {
+    const lib = aLib()
+    const engine = new TestEngine(ARG, lib, { behavior: "permissive" })
+    return { engine, lib }
+}
+
+describe("PremiseEngine failed edits", () => {
+    it("a rejected premise edit restores checksums and tells subscribers", () => {
+        const { engine } = permissiveEngine()
+        engine.addVariable(makeVar("v1", "P"))
+        const { result: pm } = engine.createPremiseWithId("p1")
+        const before = pm.combinedChecksum()
+        engine.getSnapshot()
+        const counter = countCalls(engine)
+        const seen: number[] = []
+        engine.subscribe(() => {
+            seen.push(
+                Object.keys(engine.getSnapshot().premises.p1.expressions).length
+            )
+        })
+        pm.setArgumentValidateCallback(() => ({
+            ok: false,
+            violations: [forcedViolation],
+        }))
+
+        expect(() =>
+            pm.addExpression(makeVarExpr("x1", "v1", { premiseId: "p1" }))
+        ).toThrow(InvariantViolationError)
+
+        expect(pm.getExpressions()).toEqual([])
+        expect(pm.combinedChecksum()).toBe(before)
+        expect(counter.calls).toBe(2)
+        expect(seen).toEqual([1, 0])
+    })
+
+    it("an error from a nested step undoes the premise edit", () => {
+        const { engine } = permissiveEngine()
+        engine.addVariable(makeVar("v1", "P"))
+        const { result: pm } = engine.createPremiseWithId("p1")
+        pm.setMutationFollowUp(() => {
+            throw new InvariantViolationError([forcedViolation])
+        })
+
+        expect(() =>
+            pm.addExpression(makeVarExpr("x1", "v1", { premiseId: "p1" }))
+        ).toThrow(InvariantViolationError)
+
+        expect(pm.getExpressions()).toEqual([])
+        expect(engine.hasExpression("x1")).toBe(false)
+    })
+})
+
+describe("ArgumentEngine rollback keeps premise objects", () => {
+    it("a failed edit leaves a held derivation premise showing the restored claim", () => {
+        const lib = aLib()
+        lib.create({ id: "c1", type: "normal" })
+        lib.create({ id: "c2", type: "normal" })
+        const engine = new TestEngine(ARG, lib, { behavior: "permissive" })
+        engine.createPremise()
+        const { result: held } = engine.createPremise({
+            type: "derivation",
+            derivedClaimId: "c1",
+        })
+        engine.failNextCheck = true
+
+        expect(() =>
+            engine.retargetDerivationPremise(held.getId(), "c2")
+        ).toThrow(InvariantViolationError)
+
+        expect(
+            (held.toPremiseData() as unknown as { derivedClaimId: string })
+                .derivedClaimId
+        ).toBe("c1")
+        expect(engine.getPremise(held.getId())).toBe(held)
+        expect(held.detached).toBe(false)
+    })
+
+    it("rollback restores a held premise in place", () => {
+        const { engine } = permissiveEngine()
+        engine.addVariable(makeVar("v1", "P"))
+        const { result: held } = engine.createPremiseWithId("p1")
+        const snap = engine.snapshot()
+        held.addExpression(makeVarExpr("e1", "v1", { premiseId: "p1" }))
+
+        engine.rollback(snap)
+
+        expect(engine.getPremise("p1")).toBe(held)
+        expect(held.getExpressions()).toEqual([])
+        held.addExpression(makeVarExpr("e2", "v1", { premiseId: "p1" }))
+        expect(engine.getPremise("p1")!.getExpression("e2")).toBeDefined()
+        expect(engine.hasExpression("e2")).toBe(true)
+        expect(engine.getExpressionPremiseId("e2")).toBe("p1")
+        expect(engine.validateInvariants().ok).toBe(true)
+    })
+
+    it("a held premise reads the restored variables", () => {
+        const { engine } = permissiveEngine()
+        engine.addVariable(makeVar("v1", "P"))
+        const { result: held } = engine.createPremiseWithId("p1")
+        const snap = engine.snapshot()
+        engine.removeVariable("v1")
+        engine.addVariable(makeVar("v2", "Q"))
+
+        engine.rollback(snap)
+
+        const ids = held.getVariables().map((v) => v.id)
+        expect(ids).toContain("v1")
+        expect(ids).not.toContain("v2")
+        held.addExpression(makeVarExpr("e1", "v1", { premiseId: "p1" }))
+        expect(engine.getExpressionPremiseId("e1")).toBe("p1")
+    })
+
+    describe("the restored engine equals one loaded from the snapshot", () => {
+        function withTwoPremises() {
+            const { engine, lib } = permissiveEngine()
+            engine.addVariable(makeVar("v1", "P"))
+            engine.addVariable(makeVar("v2", "Q"))
+            const { result: p1 } = engine.createPremiseWithId("p1")
+            p1.addExpression(makeOpExpr("o1", "implies", { premiseId: "p1" }))
+            p1.addExpression(
+                makeVarExpr("x1", "v1", {
+                    premiseId: "p1",
+                    parentId: "o1",
+                    position: 0,
+                })
+            )
+            p1.addExpression(
+                makeVarExpr("x2", "v2", {
+                    premiseId: "p1",
+                    parentId: "o1",
+                    position: 1,
+                })
+            )
+            const { result: p2 } = engine.createPremiseWithId("p2")
+            p2.addExpression(makeVarExpr("y1", "v1", { premiseId: "p2" }))
+            return { engine, lib, p1, p2 }
+        }
+
+        it("after a premise changed", () => {
+            const { engine, lib, p1 } = withTwoPremises()
+            const snap = engine.snapshot()
+            p1.removeExpression("x2", true)
+            p1.setExtras({ label: "changed" })
+            engine.rollback(snap)
+            expectSameAsFresh(engine, snap, lib)
+        })
+
+        it("after a premise was added", () => {
+            const { engine, lib } = withTwoPremises()
+            const snap = engine.snapshot()
+            engine.createPremiseWithId("p3")
+            engine.rollback(snap)
+            expectSameAsFresh(engine, snap, lib)
+        })
+
+        it("after a premise was removed", () => {
+            const { engine, lib } = withTwoPremises()
+            const snap = engine.snapshot()
+            engine.removePremise("p1")
+            engine.rollback(snap)
+            expectSameAsFresh(engine, snap, lib)
+        })
+
+        it("after a premise was removed and re-created with the same id", () => {
+            const { engine, lib } = withTwoPremises()
+            const snap = engine.snapshot()
+            engine.removePremise("p2")
+            engine.createPremiseWithId("p2")
+            engine.rollback(snap)
+            expectSameAsFresh(engine, snap, lib)
+        })
+
+        it("after variables were added, removed and renamed", () => {
+            const { engine, lib } = withTwoPremises()
+            const snap = engine.snapshot()
+            engine.addVariable(makeVar("v3", "R"))
+            engine.updateVariable("v2", { symbol: "Q2" })
+            engine.removeVariable("v1")
+            const premiseBound = engine
+                .getVariables()
+                .find((v) => "boundPremiseId" in v)!
+            engine.removeVariable(premiseBound.id)
+            engine.rollback(snap)
+            expectSameAsFresh(engine, snap, lib)
+        })
+
+        it("for a custom configuration through JSON, onto a default engine", () => {
+            const lib = aLib()
+            const source = new ArgumentEngine(ARG, lib, {
+                behavior: "permissive",
+                checksumConfig: {
+                    variableFields: new Set(["id", "symbol"]),
+                    premiseFields: new Set(["id", "argumentId"]),
+                },
+                positionConfig: { min: 0, max: 1000, initial: 500 },
+            })
+            source.addVariable(makeVar("v1", "P"))
+            const { result: p } = source.createPremiseWithId("p1")
+            p.addExpression(
+                makeVarExpr("x1", "v1", { premiseId: "p1", position: 500 })
+            )
+            const snap = JSON.parse(
+                JSON.stringify(source.snapshot())
+            ) as TArgumentEngineSnapshot
+            const engine = new ArgumentEngine(ARG, lib, {
+                behavior: "permissive",
+            })
+            engine.createPremiseWithId("p1")
+            engine.rollback(snap)
+            expectSameAsFresh(engine, snap, lib)
+        })
+    })
+
+    it("a premise the rollback removes is detached", () => {
+        const { engine } = permissiveEngine()
+        engine.addVariable(makeVar("v1", "P"))
+        engine.createPremiseWithId("p1")
+        const snap = engine.snapshot()
+        const { result: held } = engine.createPremiseWithId("p2")
+        held.addExpression(makeVarExpr("x1", "v1", { premiseId: "p2" }))
+        const dataBefore = held.toPremiseData()
+        const expressionsBefore = held.getExpressions()
+
+        engine.rollback(snap)
+
+        expect(held.detached).toBe(true)
+        const after = engine.snapshot()
+        const counter = countCalls(engine)
+        const edits: (() => unknown)[] = [
+            () =>
+                held.addExpression(
+                    makeVarExpr("x2", "v1", {
+                        premiseId: "p2",
+                        parentId: null,
+                    })
+                ),
+            () => held.setExtras({}),
+            () => held.loadExpressions([]),
+        ]
+        for (const edit of edits) {
+            expect(edit).toThrow(/detached property is true/)
+            expect(engine.snapshot()).toEqual(after)
+        }
+        expect(counter.calls).toBe(0)
+        expect(held.getId()).toBe("p2")
+        expect(held.toPremiseData()).toEqual(dataBefore)
+        expect(held.getExpressions()).toEqual(expressionsBefore)
+    })
+
+    it("live and restored premises are not detached", () => {
+        const { engine } = permissiveEngine()
+        const { result: kept } = engine.createPremiseWithId("p1")
+        const snap = engine.snapshot()
+        engine.createPremiseWithId("p2")
+        engine.rollback(snap)
+        expect(kept.detached).toBe(false)
+        expect(engine.getPremise("p1")!.detached).toBe(false)
+        expect(
+            PremiseEngine.fromSnapshot(
+                snap.premises[0],
+                ARG,
+                new VariableManager()
+            ).detached
+        ).toBe(false)
+    })
+
+    it("a failed edit that re-created a premise keeps the original object", () => {
+        const { engine } = permissiveEngine()
+        engine.createPremiseWithId("p1")
+        const { result: held } = engine.createPremiseWithId("p2")
+        let created: PremiseEngine | undefined
+
+        expect(() =>
+            engine.runChecked(() => {
+                engine.removePremise("p2")
+                created = engine.createPremiseWithId("p2").result
+                throw new Error("stop")
+            })
+        ).toThrow("stop")
+
+        expect(engine.getPremise("p2")).toBe(held)
+        expect(held.detached).toBe(false)
+        expect(created).toBeDefined()
+        expect(created).not.toBe(held)
+        expect(created!.detached).toBe(true)
+        expect(() => created!.setExtras({})).toThrow(
+            /detached property is true/
+        )
+    })
+
+    it("a rejected rollback keeps every held premise", () => {
+        const { engine } = permissiveEngine()
+        engine.addVariable(makeVar("v1", "P"))
+        const { result: held } = engine.createPremiseWithId("p1")
+        const bad = {
+            ...engine.snapshot(),
+            premises: [],
+            conclusionPremiseId: "nonexistent",
+        }
+
+        expect(() => engine.rollback(bad)).toThrow(InvariantViolationError)
+
+        expect(engine.getPremise("p1")).toBe(held)
+        expect(held.detached).toBe(false)
+        held.addExpression(makeVarExpr("x1", "v1", { premiseId: "p1" }))
+        expect(engine.getExpressionPremiseId("x1")).toBe("p1")
+    })
+
+    it("a rollback whose snapshot fails to load leaves the engine as it was", () => {
+        const { engine } = permissiveEngine()
+        engine.addVariable(makeVar("v1", "P"))
+        engine.addVariable(makeVar("v2", "Q"))
+        engine.createPremiseWithId("p1")
+        const snap = engine.snapshot()
+        const { result: held } = engine.createPremiseWithId("p2")
+        held.addExpression(makeVarExpr("y1", "v1", { premiseId: "p2" }))
+        const before = engine.snapshot()
+        const calls = countCalls(engine)
+        // Two variables with one symbol: the variable store refuses the
+        // second partway through loading.
+        const q = snap.variables.variables.find((v) => v.id === "v2")!
+        const bad = {
+            ...snap,
+            variables: {
+                ...snap.variables,
+                variables: [{ ...q, id: "v9" }, ...snap.variables.variables],
+            },
+        }
+
+        expect(() => engine.rollback(bad)).toThrow(
+            /Variable symbol "Q" already exists/
+        )
+
+        expect(engine.snapshot()).toEqual(before)
+        expect(engine.getPremise("p2")).toBe(held)
+        expect(held.detached).toBe(false)
+        expect(engine.validateInvariants().ok).toBe(true)
+        expect(calls.calls).toBe(0)
+        expect(() => held.setExtras({})).not.toThrow()
+    })
+
+    it("rollback notifies once, after the engine is restored", () => {
+        const { engine, lib } = permissiveEngine()
+        engine.addVariable(makeVar("v1", "P"))
+        engine.createPremiseWithId("p1")
+        const snap = engine.snapshot()
+        engine.createPremiseWithId("p2")
+        engine.addVariable(makeVar("v2", "Q"))
+        const seen: unknown[] = []
+        engine.subscribe(() => {
+            seen.push(engine.getSnapshot())
+        })
+
+        engine.rollback(snap)
+
+        expect(seen).toHaveLength(1)
+        expect(seen[0]).toEqual(
+            ArgumentEngine.fromSnapshot(snap, lib).getSnapshot()
+        )
+    })
+})
+
+describe("ArgumentEngine failed edits", () => {
+    it("a nested failure undoes the outer edit", () => {
+        const { engine } = permissiveEngine()
+        engine.createPremiseWithId("p1")
+        const before = engine.snapshot()
+
+        expect(() =>
+            engine.runChecked(() => {
+                engine.createPremiseWithId("p9")
+                engine.failNextCheck = true
+                engine.addVariable(makeVar("v1", "P"))
+            })
+        ).toThrow(InvariantViolationError)
+
+        expect(engine.hasPremise("p9")).toBe(false)
+        expect(engine.snapshot()).toEqual(before)
+    })
+
+    describe("a refused edit that changed nothing notifies no one", () => {
+        it("when the edit throws a plain error", () => {
+            const { engine } = permissiveEngine()
+            engine.createPremiseWithId("p1")
+            const reactive = engine.getSnapshot()
+            const counter = countCalls(engine)
+
+            expect(() => engine.createPremiseWithId("p1")).toThrow(
+                /already exists/
+            )
+
+            expect(counter.calls).toBe(0)
+            expect(engine.getSnapshot()).toBe(reactive)
+        })
+
+        it("when the edit throws an InvariantViolationError", () => {
+            const { engine } = permissiveEngine()
+            engine.createPremiseWithId("p1")
+            const reactive = engine.getSnapshot()
+            const counter = countCalls(engine)
+
+            expect(() =>
+                engine.createPremise({
+                    type: "derivation",
+                    derivedClaimId: "no-such-claim",
+                })
+            ).toThrow(InvariantViolationError)
+
+            expect(counter.calls).toBe(0)
+            expect(engine.getSnapshot()).toBe(reactive)
+        })
+    })
+
+    it("a failed edit subscribers heard about notifies again", () => {
+        const { engine } = permissiveEngine()
+        engine.createPremiseWithId("p1")
+        const before = engine.getSnapshot()
+        const seen: string[][] = []
+        engine.subscribe(() => {
+            seen.push(Object.keys(engine.getSnapshot().premises))
+        })
+
+        expect(() =>
+            engine.runChecked(() => {
+                engine.createPremiseWithId("p2")
+                throw new Error("stop")
+            })
+        ).toThrow("stop")
+
+        expect(seen).toEqual([["p1", "p2"], ["p1"]])
+        expect(engine.getSnapshot()).toEqual(before)
+    })
+
+    it("a rejected rollback notifies no one", () => {
+        const { engine } = permissiveEngine()
+        engine.createPremiseWithId("p1")
+        const reactive = engine.getSnapshot()
+        const counter = countCalls(engine)
+        const bad = {
+            ...engine.snapshot(),
+            premises: [],
+            conclusionPremiseId: "nonexistent",
+        }
+
+        expect(() => engine.rollback(bad)).toThrow(InvariantViolationError)
+
+        expect(counter.calls).toBe(0)
+        expect(engine.getSnapshot()).toBe(reactive)
+    })
+})
+
+describe("ArgumentEngine removePremise detaches the premise object", () => {
+    it("a premise removed with removePremise refuses edits", () => {
+        const { engine } = permissiveEngine()
+        engine.addVariable(makeVar("v1", "P"))
+        engine.createPremiseWithId("p1")
+        const { result: held } = engine.createPremiseWithId("p2")
+        held.addExpression(makeVarExpr("y1", "v1", { premiseId: "p2" }))
+        const dataBefore = held.toPremiseData()
+        const expressionsBefore = held.getExpressions()
+
+        engine.removePremise("p2")
+        const after = engine.snapshot()
+        const counter = countCalls(engine)
+
+        expect(held.detached).toBe(true)
+        expect(() =>
+            held.addExpression(
+                makeVarExpr("x1", "v1", { premiseId: "p2", parentId: null })
+            )
+        ).toThrow(/detached property is true/)
+        expect(engine.hasExpression("x1")).toBe(false)
+        expect(engine.snapshot()).toEqual(after)
+        expect(counter.calls).toBe(0)
+        expect(held.toPremiseData()).toEqual(dataBefore)
+        expect(held.getExpressions()).toEqual(expressionsBefore)
+    })
+
+    it("a failed removePremise restores the same object", () => {
+        const { engine } = permissiveEngine()
+        engine.addVariable(makeVar("v1", "P"))
+        engine.createPremiseWithId("p1")
+        const { result: held } = engine.createPremiseWithId("p2")
+        engine.failNextCheck = true
+
+        expect(() => engine.removePremise("p2")).toThrow(
+            InvariantViolationError
+        )
+
+        expect(engine.getPremise("p2")).toBe(held)
+        expect(held.detached).toBe(false)
+        held.addExpression(makeVarExpr("x1", "v1", { premiseId: "p2" }))
+        expect(engine.getPremise("p2")!.getExpression("x1")).toBeDefined()
+        expect(engine.hasExpression("x1")).toBe(true)
+    })
+})
