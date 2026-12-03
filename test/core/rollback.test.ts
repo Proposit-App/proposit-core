@@ -876,24 +876,67 @@ describe("a failed premise edit restores the other premises", () => {
         expect(engine.hasExpression("x1")).toBe(false)
     })
 
-    it("a variable a subscriber removed meanwhile leaves no expression using it", () => {
-        const { engine } = permissiveEngine()
-        engine.addVariable(makeVar("v", "V"))
-        const { result: p1 } = engine.createPremiseWithId("p1")
-        p1.addExpression(makeVarExpr("x1", "v", { premiseId: "p1" }))
-        engine.createPremiseWithId("p3")
-        let removed = false
-        engine.subscribe(() => {
-            if (removed) return
-            removed = true
-            engine.removeVariable("v")
-            throw new Error("subscriber failed")
+    describe("a variable a subscriber removed meanwhile is used nowhere", () => {
+        /** p1 and p2 normalize to V and W; p3 is V. */
+        function removeVariableDuringEdit(
+            editedId: string,
+            when: (engine: ArgumentEngine) => boolean
+        ): ArgumentEngine {
+            const { engine } = permissiveEngine()
+            engine.addVariable(makeVar("v", "V"))
+            engine.addVariable(makeVar("w", "W"))
+            addDoubleNegation(engine)
+            const { result: p2 } = engine.createPremiseWithId("p2")
+            p2.addExpression(makeOpExpr("m1", "not", { premiseId: "p2" }))
+            p2.addExpression(
+                makeOpExpr("m2", "not", { premiseId: "p2", parentId: "m1" })
+            )
+            p2.addExpression(
+                makeVarExpr("y1", "w", { premiseId: "p2", parentId: "m2" })
+            )
+            const { result: p3 } = engine.createPremiseWithId("p3")
+            p3.addExpression(makeVarExpr("z1", "v", { premiseId: "p3" }))
+            engine.createPremiseWithId("p4")
+            engine.setBehavior("assistive")
+            let removed = false
+            engine.subscribe(() => {
+                if (removed || !when(engine)) return
+                removed = true
+                engine.removeVariable("v")
+                throw new Error("subscriber failed")
+            })
+
+            expect(() =>
+                engine.getPremise(editedId)!.updateExtras({ label: "x" })
+            ).toThrow("subscriber failed")
+
+            return engine
+        }
+
+        function expectVariableGone(engine: ArgumentEngine): void {
+            expect(engine.getVariable("v")).toBeUndefined()
+            expect(engine.getPremise("p1")!.getExpressions()).toEqual([])
+            expect(engine.getPremise("p3")!.getExpressions()).toEqual([])
+            expect(engine.validateInvariants().violations).toEqual([])
+        }
+
+        it("when no other premise had changed yet", () => {
+            expectVariableGone(removeVariableDuringEdit("p4", () => true))
         })
 
-        expect(() => editP3(engine)).toThrow("subscriber failed")
+        it("when a premise using it had already been normalized", () => {
+            expectVariableGone(
+                removeVariableDuringEdit(
+                    "p4",
+                    (engine) =>
+                        engine.getPremise("p2")!.getExpressions().length < 3
+                )
+            )
+        })
 
-        expect(p1.getExpressions()).toEqual([])
-        expect(engine.validateInvariants().violations).toEqual([])
+        it("when the edited premise uses it", () => {
+            expectVariableGone(removeVariableDuringEdit("p3", () => true))
+        })
     })
 
     it("an edit copies no premise but the one it edits", () => {

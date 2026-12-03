@@ -34,7 +34,8 @@ Rewritten to match what was built; the spec's Design says why it changed.
 2. In `withValidation` (`PE:326`), move the edit and its check into a local
    `edit` function that throws on failure and undoes nothing. Pass it and `undo`
    to `editScope`; with none set, run `edit` and call `undo` if it throws.
-3. Make `undo` (`PE:333`) return at once when `removedFromArgument` is true.
+3. Make `undo` (`PE:333`) return at once when `removedFromArgument` is true, or
+   when the copy uses a variable that no longer exists.
 
 `AE`:
 
@@ -45,8 +46,6 @@ Rewritten to match what was built; the spec's Design says why it changed.
    map, if there is one, each premise that map lacks.
 2. In `wirePremiseEngine` (`AE:424`), set the edit scope to call it with a map
    holding the edited premise's own undo.
-3. In `withValidation` (`AE:594`), clear `premiseUndos` while the edit runs.
-
 Done when criteria 1-4 and 6-9 pass, with every other test.
 
 ## Step 3: `engine.normalize()`

@@ -119,11 +119,13 @@ only added cost is holding the copies until the outer edit ends.
   a partly restored argument.)
 - A final check that throws, rather than reporting violations, is a failure
   like any other. Until now the edited premise was not restored then.
-- An edit inside `ArgumentEngine.withValidation` keeps copies for itself but
-  hands none to a premise edit around it. Such an edit is made by a subscriber,
-  and its changes to variables are not undone, so restoring the premises it
-  changed could bring back expressions that use a variable it removed.
-  (Corrected during implementation: the design had missed this case.)
+- A premise whose copy uses a variable that no longer exists is left as it is.
+  Only a subscriber can have removed the variable, and variables are not put
+  back, so restoring would leave an expression using a missing variable and the
+  argument would refuse every later edit made through it. (Corrected during
+  implementation: the design had missed this case.)
+- An edit inside `ArgumentEngine.withValidation` also does all this; the argument
+  restores everything afterwards anyway.
 
 A throwaway prototype of the first version of this design passed all existing tests and criteria
 1-9 below. At `d931c6a9`, criteria 1-7 fail and 8-9 pass.
@@ -185,12 +187,10 @@ just before the call.
 
 ## Risks
 
-- **A subscriber that edits the argument during a premise edit that fails.**
-  Its successful edits through premise objects are undone with the failed edit;
-  its edits through the argument are not. Before this change, such a premise
-  edit survived unless it was to the edited premise. If the subscriber removes
-  a variable, the edited premise, and any premise normalization had already
-  changed, can still come back using it. For the edited premise that was
-  already so.
+- **A subscriber that edits the argument during a premise edit that fails.** Its
+  successful premise edits are undone with the failed edit; its changes to
+  variables are not. Before this change such a premise edit survived unless it
+  was to the edited premise. If it removed a variable, premises that used it
+  keep whatever the failed edit and normalization had done to them.
 - **Memory.** Loading a large, unnormalized argument and editing it holds one
   copy of each changed premise until that first edit ends.

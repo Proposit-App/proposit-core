@@ -310,6 +310,16 @@ export class PremiseEngine<
         }
     }
 
+    private hasVariablesOf(
+        snap: ReturnType<PremiseEngine["premiseSnapshot"]>
+    ): boolean {
+        return snap.expressionSnapshot.expressions.every(
+            (expression) =>
+                expression.type !== "variable" ||
+                this.variables.hasVariable(expression.variableId)
+        )
+    }
+
     private restoreFromPremiseSnapshot(
         snap: ReturnType<PremiseEngine["premiseSnapshot"]>
     ): void {
@@ -352,6 +362,9 @@ export class PremiseEngine<
         const undo = (): void => {
             // Removed since: its reads keep describing it as it left.
             if (this.removedFromArgument) return
+            // A subscriber removed a variable the old state uses. Variables
+            // are not put back, so restoring would leave it used but missing.
+            if (!this.hasVariablesOf(snap)) return
             this.restoreFromPremiseSnapshot(snap)
             if (this.mutationAnnouncements !== announcedBefore) {
                 this.announceMutation()

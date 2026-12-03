@@ -53,10 +53,10 @@
   argument through the new `@internal` `setEditScope`, and now also undoes
   when the check after the edit throws rather than reporting violations.
   The undo runs with notifications held, so subscribers are notified once,
-  after every premise is back. An `ArgumentEngine` edit a subscriber makes
-  during a premise edit keeps no copies, because its variable changes are not
-  undone either. Tests: `test/core/rollback.test.ts` ("a failed premise edit
-  restores the other premises").
+  after every premise is back. A premise whose earlier state uses a variable a
+  subscriber has since removed is not restored. Tests:
+  `test/core/rollback.test.ts` ("a failed premise edit restores the other
+  premises").
 - `PremiseEngine.restoreFromPremiseSnapshot` now calls `markDirty()`, so a
   failed premise edit no longer leaves cached checksums describing the
   refused state.

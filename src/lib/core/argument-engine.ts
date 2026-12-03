@@ -642,12 +642,6 @@ export class ArgumentEngine<
             livePremises: new Map(this.premises),
             observed: this.captureObservableState(),
         }
-        // A subscriber can make this edit while a premise edit runs. If that
-        // premise edit then fails, this one's changes to variables are not
-        // undone, so what it changes in premises must not be either: that
-        // could bring back expressions using a variable it removed.
-        const enclosingUndos = this.premiseUndos
-        this.premiseUndos = undefined
         // Suppress PremiseEngine-level validation during ArgumentEngine
         // mutations. The ArgumentEngine will do its own validation at the end.
         this.suppressPremiseValidation()
@@ -669,7 +663,6 @@ export class ArgumentEngine<
             }
             return result
         } finally {
-            this.premiseUndos = enclosingUndos
             this.restorePremiseValidation()
         }
     }
