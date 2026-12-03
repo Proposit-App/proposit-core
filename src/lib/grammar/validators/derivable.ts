@@ -1,4 +1,4 @@
-// Derivable-tier validators (D-1..D-6). Code 'D-7' is reserved and never
+// Derivable-tier validators (D-1..D-6, D-8). Code 'D-7' is reserved and never
 // reused: derivation premise cardinality is checked as Evaluable E-6.
 //
 // D-1 derivation premise canonical shape (naked-Q or populated)
@@ -7,6 +7,7 @@
 // D-4 axiomatic claim placement (only in derivation antecedent)
 // D-5 citation claim placement (only in derivation antecedent)
 // D-6 derivation premise role (supporting, not conclusion)
+// D-8 inference consequent is a variable or a negated variable
 
 import type { TViolation } from "../types.js"
 import type { TValidatorContext } from "./context.js"
@@ -17,6 +18,10 @@ import type {
     TCoreClaim,
 } from "../../schemata/index.js"
 import type { TChildMap } from "./tree-views.js"
+import {
+    resolveConsequentTarget,
+    resolveInferenceRoot,
+} from "../../core/evaluation/consequent.js"
 import { buildChildMap, buildExpressionsById } from "./tree-views.js"
 
 // ---- Internal helpers -------------------------------------------------
@@ -512,6 +517,51 @@ export function validateD6(ctx: TValidatorContext): readonly TViolation[] {
 
 // 'D-7' reserved — not used.
 
+/**
+ * D-8 — Inference consequent is a variable or a negated variable. In every
+ * premise whose root is `implies` or `iff`, the root's second operand,
+ * looked through formula nodes, is a `variable` expression or a
+ * `not` over one (looked through formula nodes again).
+ *
+ * Evaluation infers only through such a consequent: an accepted conditional
+ * with any other consequent infers nothing, so this rule tells the author
+ * the premise cannot do what an inference is for. It never throws on edit,
+ * and the premise still evaluates.
+ *
+ * Derivation premises are skipped, because D-1 already requires a bare
+ * variable consequent there and one defect should be reported once. The
+ * conclusion premise is checked like any other.
+ */
+export function validateD8(ctx: TValidatorContext): readonly TViolation[] {
+    const violations: TViolation[] = []
+    const children = buildChildMap(ctx.expressions)
+    const grouped = groupExpressionsByPremise(ctx.expressions)
+    const getChildren = (parentId: string) => children.get(parentId) ?? []
+
+    for (const p of ctx.premises) {
+        if (p.type === "derivation") continue
+        const root = resolveInferenceRoot(grouped.get(p.id) ?? [], getChildren)
+        if (root?.type !== "operator") continue
+        if (root.operator !== "implies" && root.operator !== "iff") continue
+        // The second operand in position order, as evaluation reads it.
+        const operands = getChildren(root.id)
+        if (operands.length < 2) continue
+        const consequent = operands[1]
+        if (resolveConsequentTarget(consequent, getChildren) !== undefined)
+            continue
+        violations.push({
+            tier: "derivable",
+            code: "D-8",
+            message: `premise ${p.id} has a consequent that is not a variable or a negated variable, so accepting it infers nothing`,
+            argumentId: ctx.argument.id,
+            premiseId: p.id,
+            expressionId: consequent.id,
+        })
+    }
+
+    return violations
+}
+
 export function validateDerivable(
     ctx: TValidatorContext
 ): readonly TViolation[] {
@@ -522,5 +572,6 @@ export function validateDerivable(
         ...validateD4(ctx),
         ...validateD5(ctx),
         ...validateD6(ctx),
+        ...validateD8(ctx),
     ]
 }

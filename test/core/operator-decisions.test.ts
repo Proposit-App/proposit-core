@@ -66,7 +66,7 @@ describe("operator constraint propagation", () => {
         expect(result.conclusionTrue).toBe(true)
     })
 
-    it("implies accepted, consequent false -> antecedent derived false", () => {
+    it("implies accepted, consequent false -> antecedent stays unknown and is listed", () => {
         const eng = new ArgumentEngine(ARG, aLib(), { behavior: "permissive" })
         const vA = makeVar("vA", "A")
         const vB = makeVar("vB", "B")
@@ -96,11 +96,21 @@ describe("operator constraint propagation", () => {
             operatorAssignments: { impl: "accepted" },
         })
         expect(result.ok).toBe(true)
-        // Propagation: implies accepted + B=false => A must be false (modus tollens)
-        expect(result.assignment!.variables.vA).toBe(false)
+        // Inference runs forward only: a false consequent says nothing about
+        // the antecedent. The premise needs A false to hold, and says so.
+        expect(result.assignment!.variables.vA).toBeNull()
+        expect(result.acceptanceConflicts).toEqual([])
+        expect(result.unresolvedAcceptances).toEqual([
+            {
+                premiseId: "p1",
+                expressionId: "e-a",
+                variableIds: ["vA"],
+                neededValue: false,
+            },
+        ])
     })
 
-    it("and accepted -> both children derived true", () => {
+    it("and accepted -> nothing derived", () => {
         const eng = new ArgumentEngine(ARG, aLib(), { behavior: "permissive" })
         const vA = makeVar("vA", "A")
         const vB = makeVar("vB", "B")
@@ -130,12 +140,14 @@ describe("operator constraint propagation", () => {
             operatorAssignments: { conj: "accepted" },
         })
         expect(result.ok).toBe(true)
-        // Propagation: and accepted => both children must be true
-        expect(result.assignment!.variables.vA).toBe(true)
-        expect(result.assignment!.variables.vB).toBe(true)
+        // Accepting a conjunction agrees with the relationship; it asserts
+        // no value, and only a conditional infers.
+        expect(result.assignment!.variables.vA).toBeNull()
+        expect(result.assignment!.variables.vB).toBeNull()
+        expect(result.conclusionTrue).toBeNull()
     })
 
-    it("or accepted, one child false -> other derived true", () => {
+    it("or accepted, one child false -> other stays unknown", () => {
         const eng = new ArgumentEngine(ARG, aLib(), { behavior: "permissive" })
         const vA = makeVar("vA", "A")
         const vB = makeVar("vB", "B")
@@ -165,11 +177,12 @@ describe("operator constraint propagation", () => {
             operatorAssignments: { disj: "accepted" },
         })
         expect(result.ok).toBe(true)
-        // Propagation: or accepted + A=false => B must be true
-        expect(result.assignment!.variables.vB).toBe(true)
+        // Only a conditional infers; an author who wants "not A, so B"
+        // writes it as the conditional ¬A → B.
+        expect(result.assignment!.variables.vB).toBeNull()
     })
 
-    it("not accepted -> child derived false", () => {
+    it("not accepted -> child stays unknown", () => {
         const eng = new ArgumentEngine(ARG, aLib(), { behavior: "permissive" })
         const vA = makeVar("vA", "A")
         eng.addVariable(vA)
@@ -190,11 +203,11 @@ describe("operator constraint propagation", () => {
             operatorAssignments: { neg: "accepted" },
         })
         expect(result.ok).toBe(true)
-        // Propagation: not accepted (= true) => child must be false
-        expect(result.assignment!.variables.vA).toBe(false)
+        // Accepting a negation asserts no value.
+        expect(result.assignment!.variables.vA).toBeNull()
     })
 
-    it("iff accepted -> bidirectional propagation", () => {
+    it("iff accepted -> the left side's value is carried to the right", () => {
         const eng = new ArgumentEngine(ARG, aLib(), { behavior: "permissive" })
         const vA = makeVar("vA", "A")
         const vB = makeVar("vB", "B")
@@ -288,7 +301,7 @@ describe("operator constraint propagation", () => {
         expect(result.conclusionTrue).toBe(true)
     })
 
-    it("a granted step contradicting the reader's assignment contests it", () => {
+    it("an accepted premise the reader's values make false keeps the reader's values and is listed", () => {
         const eng = new ArgumentEngine(ARG, aLib(), { behavior: "permissive" })
         const vA = makeVar("vA", "A")
         const vB = makeVar("vB", "B")
@@ -313,21 +326,139 @@ describe("operator constraint propagation", () => {
         )
         eng.setConclusionPremise("p1")
 
-        // User explicitly sets A=false; the accepted conjunction forces both
-        // conjuncts true, so A is told both and B is told true.
+        // The reader sets A=false and accepts A ∧ B. The reader's value
+        // stands, nothing is forced into B, and the conflict between the
+        // reader and the premise they accepted is listed.
         const result = eng.evaluate({
             variables: { vA: false, vB: null },
             operatorAssignments: { conj: "accepted" },
         })
         expect(result.ok).toBe(true)
-        expect(result.assignment!.variables.vA).toBe(CONTESTED)
-        expect(result.assignment!.variables.vB).toBe(true)
+        expect(result.assignment!.variables.vA).toBe(false)
+        expect(result.assignment!.variables.vB).toBeNull()
         expect(result.variableProvenance?.vA).toMatchObject({
+            value: false,
+            origin: "asserted",
+        })
+        expect(result.conclusionTrue).toBe(false)
+        expect(result.contestedVariableIds).toEqual([])
+        expect(result.acceptanceConflicts).toEqual([
+            {
+                kind: "acceptedPremiseFalse",
+                premiseId: "p1",
+                expressionId: "conj",
+            },
+        ])
+    })
+
+    it("a conditional contradicting the reader's assignment leaves it standing and lists it", () => {
+        const eng = new ArgumentEngine(ARG, aLib(), { behavior: "permissive" })
+        eng.addVariable(makeVar("vA", "A"))
+        eng.addVariable(makeVar("vB", "B"))
+
+        const { result: pm } = eng.createPremiseWithId("p1")
+        pm.addExpression(makeOpExpr("impl", "implies", { premiseId: "p1" }))
+        pm.addExpression(
+            makeVarExpr("e-a", "vA", {
+                parentId: "impl",
+                position: 0,
+                premiseId: "p1",
+            })
+        )
+        pm.addExpression(
+            makeVarExpr("e-b", "vB", {
+                parentId: "impl",
+                position: 1,
+                premiseId: "p1",
+            })
+        )
+        eng.setConclusionPremise("p1")
+
+        const result = eng.evaluate({
+            variables: { vA: true, vB: false },
+            operatorAssignments: { impl: "accepted" },
+        })
+        expect(result.ok).toBe(true)
+        expect(result.assignment!.variables.vB).toBe(false)
+        expect(result.contestedVariableIds).toEqual([])
+        expect(result.acceptanceConflicts).toEqual([
+            {
+                kind: "assignmentContradicted",
+                premiseId: "p1",
+                expressionId: "impl",
+                variableId: "vB",
+                assignedValue: false,
+                inferredValue: true,
+                assignedBy: "reader",
+                fromVariableIds: ["vA"],
+            },
+        ])
+    })
+
+    it("two accepted conditionals filling one unknown variable both ways contest it", () => {
+        const eng = new ArgumentEngine(ARG, aLib(), { behavior: "permissive" })
+        eng.addVariable(makeVar("vA", "A"))
+        eng.addVariable(makeVar("vC", "C"))
+
+        // A → C
+        const { result: pm1 } = eng.createPremiseWithId("p1")
+        pm1.addExpression(makeOpExpr("impl1", "implies", { premiseId: "p1" }))
+        pm1.addExpression(
+            makeVarExpr("e1-a", "vA", {
+                parentId: "impl1",
+                position: 0,
+                premiseId: "p1",
+            })
+        )
+        pm1.addExpression(
+            makeVarExpr("e1-c", "vC", {
+                parentId: "impl1",
+                position: 1,
+                premiseId: "p1",
+            })
+        )
+        // A → ¬C
+        const { result: pm2 } = eng.createPremiseWithId("p2")
+        pm2.addExpression(makeOpExpr("impl2", "implies", { premiseId: "p2" }))
+        pm2.addExpression(
+            makeVarExpr("e2-a", "vA", {
+                parentId: "impl2",
+                position: 0,
+                premiseId: "p2",
+            })
+        )
+        pm2.addExpression(
+            makeOpExpr("neg2", "not", {
+                parentId: "impl2",
+                position: 1,
+                premiseId: "p2",
+            })
+        )
+        pm2.addExpression(
+            makeVarExpr("e2-c", "vC", {
+                parentId: "neg2",
+                position: 0,
+                premiseId: "p2",
+            })
+        )
+        // Conclusion: C
+        const { result: pm3 } = eng.createPremiseWithId("p3")
+        pm3.addExpression(makeVarExpr("e3-c", "vC", { premiseId: "p3" }))
+        eng.setConclusionPremise("p3")
+
+        const result = eng.evaluate({
+            variables: { vA: true },
+            operatorAssignments: { impl1: "accepted", impl2: "accepted" },
+        })
+        expect(result.ok).toBe(true)
+        expect(result.assignment!.variables.vA).toBe(true)
+        expect(result.assignment!.variables.vC).toBe(CONTESTED)
+        expect(result.variableProvenance?.vC).toMatchObject({
             value: CONTESTED,
             origin: "contested",
         })
-        // contested AND true = contested
         expect(result.conclusionTrue).toBe(CONTESTED)
+        expect(result.acceptanceConflicts).toEqual([])
     })
 
     it("no propagation for unset operators", () => {

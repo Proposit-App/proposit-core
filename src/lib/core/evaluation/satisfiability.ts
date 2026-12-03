@@ -20,10 +20,12 @@ export interface TPremiseSetSatisfiabilityInput {
     /** The premises that must come out true together. */
     premises: TEvaluablePremise[]
     /**
-     * Variable IDs available to enumerate over — the same claim-bound and
-     * externally-bound set evaluation uses. Internally premise-bound
-     * variables resolve lazily and get no column. Passing more than the
-     * premises reach is harmless: an id no premise can reach gets no column.
+     * Variable IDs available to enumerate over: the claim-bound and
+     * externally-bound variables, plus any internally premise-bound variable
+     * that must be free instead of taking its premise's value. `evaluateArgument`
+     * lists those bound to a premise the reader rejected. An internally
+     * premise-bound variable not listed takes its premise's value and gets no
+     * column. An id no premise can reach gets no column either.
      */
     freeVariableIds: string[]
     /** Variable IDs pinned `true` in every row, and given no column. */
@@ -37,14 +39,16 @@ export interface TPremiseSetSatisfiabilityInput {
  * expressions, but an internally premise-bound variable resolves by evaluating
  * its bound premise's whole tree under the same assignment
  * (`createPremiseBoundResolver`), so a premise depends on every variable that
- * premise reaches while naming none of them. The relation has to be that
+ * premise reaches while naming none of them. One listed in `freeVariableIds` is
+ * the exception: the search gives it a value itself, so it is reached like any
+ * other free variable and its premise is not followed. The relation has to be that
  * transitive closure, or two premises coupled only through a bound variable
  * look independent — and anything that partitions on this relation would then
  * combine two separately-satisfying assignments into one that satisfies
  * neither.
  *
- * Only ids in `freeVariableIds` are collected; a bound variable is a link to
- * follow, never a member.
+ * Only ids in `freeVariableIds` that are not pinned `true` are collected. Any
+ * other bound variable is a link to follow, never a member.
  *
  * A binding cycle terminates here by marking premises in progress. That is this
  * function's own guard rather than a mirror of the resolver's: the resolver
@@ -55,7 +59,8 @@ export interface TPremiseSetSatisfiabilityInput {
 function collectReachableVariables(
     ctx: TArgumentEvaluationContext,
     premises: TEvaluablePremise[],
-    freeVariableIds: ReadonlySet<string>
+    freeVariableIds: ReadonlySet<string>,
+    forcedTrueVariableIds: ReadonlySet<string> | undefined
 ): Map<string, Set<string>> {
     const byPremiseId = new Map<string, Set<string>>()
     const inProgress = new Set<string>()
@@ -78,7 +83,9 @@ function collectReachableVariables(
             if (expression.type !== "variable") continue
             const variableId = expression.variableId
             if (freeVariableIds.has(variableId)) {
-                reached.add(variableId)
+                if (forcedTrueVariableIds?.has(variableId) !== true) {
+                    reached.add(variableId)
+                }
                 continue
             }
             const variable = ctx.getVariable(variableId)
@@ -172,20 +179,20 @@ export function findSatisfyingAssignment(
         return { satisfiable: true, assignment: witness }
     }
 
-    const freeVariableIds = input.freeVariableIds.filter(
-        (variableId) => forcedTrueVariableIds?.has(variableId) !== true
-    )
+    const freeVariableIds = new Set(input.freeVariableIds)
 
     let sawUndeterminedGroup = false
     for (const group of partitionIntoGroups(
         ctx,
         input.premises,
-        new Set(freeVariableIds)
+        freeVariableIds,
+        forcedTrueVariableIds
     )) {
         const answer = walkGroup(
             ctx,
             group.premises,
             group.columns,
+            freeVariableIds,
             forcedTrueVariableIds
         )
         // A group that cannot hold makes the whole set unable to hold, whatever
@@ -213,9 +220,15 @@ export function findSatisfyingAssignment(
 function partitionIntoGroups(
     ctx: TArgumentEvaluationContext,
     premises: TEvaluablePremise[],
-    freeVariableIds: ReadonlySet<string>
+    freeVariableIds: ReadonlySet<string>,
+    forcedTrueVariableIds: ReadonlySet<string> | undefined
 ): { premises: TEvaluablePremise[]; columns: string[] }[] {
-    const reachable = collectReachableVariables(ctx, premises, freeVariableIds)
+    const reachable = collectReachableVariables(
+        ctx,
+        premises,
+        freeVariableIds,
+        forcedTrueVariableIds
+    )
 
     const parent = new Map<string, string>()
     const find = (id: string): string => {
@@ -276,6 +289,7 @@ function walkGroup(
     ctx: TArgumentEvaluationContext,
     premises: TEvaluablePremise[],
     columns: string[],
+    freeVariableIds: ReadonlySet<string>,
     forcedTrueVariableIds: ReadonlySet<string> | undefined
 ): Record<string, boolean> | false | null {
     if (columns.length > SATISFIABILITY_VARIABLE_CEILING) return null
@@ -294,7 +308,11 @@ function walkGroup(
             variables,
             operatorAssignments: {},
         }
-        const resolver = createPremiseBoundResolver(ctx, assignment)
+        const resolver = createPremiseBoundResolver(
+            ctx,
+            assignment,
+            freeVariableIds
+        )
         // A row is settled either because one premise is outright false or
         // because every premise resolved to something. The first false
         // premise settles it, so the rest are not evaluated: the answer is the

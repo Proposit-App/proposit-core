@@ -8,34 +8,38 @@ import {
     CONTESTED,
     type TCoreArgumentEvaluationResult,
 } from "../../src/lib/types/evaluation.js"
-import { buildArgument, and, implies, not, or, v } from "./fixtures.js"
+import { buildArgument, implies, not, or, v } from "./fixtures.js"
 
 /**
- * Conclusion `X`, supporting `A → X` and `X → F`; the reader asserts
- * `A = true` and `F = false` and grants both steps. Forward modus ponens
- * drives `X` true and the contrapositive drives it false, so the two granted
- * steps disagree about every variable on the chain.
+ * Conclusion `X`, supporting `A → X` and `B → ¬X`; the reader asserts
+ * `A = true` and `B = true` and grants both steps. The two granted steps fill
+ * the unknown `X` with opposite values, so it comes out contested while the
+ * reader's own `A` and `B` stand.
  *
  * Premise IDs are random UUIDs and the engine visits premises in sorted ID
  * order, so building the same argument repeatedly permutes the order the
  * closure sees the two steps in.
  */
-function evaluateConflictingChain(): TCoreArgumentEvaluationResult {
-    const built = buildArgument({
+function buildMeetingConsequents(reversed = false) {
+    const premises = [implies(v("A"), v("X")), implies(v("B"), not(v("X")))]
+    return buildArgument({
         conclusion: v("X"),
-        premises: [implies(v("A"), v("X")), implies(v("X"), v("F"))],
+        premises: reversed ? [...premises].reverse() : premises,
     })
-    const { engine, rootIds, variableId } = built
-    return engine.evaluate({
+}
+
+function evaluateMeetingConsequents(
+    built: ReturnType<typeof buildMeetingConsequents>
+): TCoreArgumentEvaluationResult {
+    return built.engine.evaluate({
         variables: {
-            [variableId("A")]: true,
-            [variableId("F")]: false,
-            [variableId("X")]: null,
+            [built.variableId("A")]: true,
+            [built.variableId("B")]: true,
+            [built.variableId("X")]: null,
         },
-        operatorAssignments: {
-            [rootIds[0]]: "accepted",
-            [rootIds[1]]: "accepted",
-        },
+        operatorAssignments: Object.fromEntries(
+            built.rootIds.map((id) => [id, "accepted" as const])
+        ),
     })
 }
 
@@ -45,7 +49,7 @@ function provenanceByClaim(
     variableId: (name: string) => string
 ): Record<string, unknown> {
     const named: Record<string, unknown> = {}
-    for (const name of ["A", "X", "F"]) {
+    for (const name of ["A", "B", "X"]) {
         const entry = result.variableProvenance?.[variableId(name)]
         named[name] = {
             value: entry?.value,
@@ -57,10 +61,13 @@ function provenanceByClaim(
 }
 
 describe("closure confluence", () => {
-    it("reports a conflicting chain as contested on every run", () => {
+    it("reports two disagreeing inferences as contested on every run", () => {
         const outcomes = new Set<unknown>()
         for (let run = 0; run < 300; run++) {
-            outcomes.add(evaluateConflictingChain().conclusionTrue)
+            outcomes.add(
+                evaluateMeetingConsequents(buildMeetingConsequents())
+                    .conclusionTrue
+            )
         }
         expect([...outcomes]).toEqual([CONTESTED])
     })
@@ -68,72 +75,31 @@ describe("closure confluence", () => {
     it("reaches the same provenance whatever order the premises sort in", () => {
         const shapes = new Set<string>()
         for (let run = 0; run < 300; run++) {
-            const built = buildArgument({
-                conclusion: v("X"),
-                premises: [implies(v("A"), v("X")), implies(v("X"), v("F"))],
-            })
-            const result = built.engine.evaluate({
-                variables: {
-                    [built.variableId("A")]: true,
-                    [built.variableId("F")]: false,
-                    [built.variableId("X")]: null,
-                },
-                operatorAssignments: {
-                    [built.rootIds[0]]: "accepted",
-                    [built.rootIds[1]]: "accepted",
-                },
-            })
+            const built = buildMeetingConsequents()
+            const result = evaluateMeetingConsequents(built)
             shapes.add(
                 JSON.stringify(provenanceByClaim(result, built.variableId))
             )
         }
         expect(shapes.size).toBe(1)
         expect(JSON.parse([...shapes][0])).toEqual({
-            // A and F each carry one granted step disagreeing with the
-            // reader's own assertion; X is pulled both ways by two steps.
-            A: {
-                value: CONTESTED,
-                origin: "contested",
-                contestedStepCount: 1,
-            },
+            // The reader's own values are never contested; X is filled both
+            // ways by the two steps.
+            A: { value: true, origin: "asserted" },
+            B: { value: true, origin: "asserted" },
             X: {
                 value: CONTESTED,
                 origin: "contested",
                 contestedStepCount: 2,
             },
-            F: {
-                value: CONTESTED,
-                origin: "contested",
-                contestedStepCount: 1,
-            },
         })
     })
 
     it("gives the same answer when the premises are added in reverse", () => {
-        const forward = buildArgument({
-            conclusion: v("X"),
-            premises: [implies(v("A"), v("X")), implies(v("X"), v("F"))],
-        })
-        const reverse = buildArgument({
-            conclusion: v("X"),
-            premises: [implies(v("X"), v("F")), implies(v("A"), v("X"))],
-        })
-        const evaluate = (
-            built: typeof forward
-        ): TCoreArgumentEvaluationResult =>
-            built.engine.evaluate({
-                variables: {
-                    [built.variableId("A")]: true,
-                    [built.variableId("F")]: false,
-                    [built.variableId("X")]: null,
-                },
-                operatorAssignments: Object.fromEntries(
-                    built.rootIds.map((id) => [id, "accepted" as const])
-                ),
-            })
-
-        const forwardResult = evaluate(forward)
-        const reverseResult = evaluate(reverse)
+        const forward = buildMeetingConsequents()
+        const reverse = buildMeetingConsequents(true)
+        const forwardResult = evaluateMeetingConsequents(forward)
+        const reverseResult = evaluateMeetingConsequents(reverse)
         expect(forwardResult.conclusionTrue).toBe(CONTESTED)
         expect(provenanceByClaim(reverseResult, reverse.variableId)).toEqual(
             provenanceByClaim(forwardResult, forward.variableId)
@@ -141,21 +107,8 @@ describe("closure confluence", () => {
     })
 
     it("names both disagreeing steps on a contested variable", () => {
-        const built = buildArgument({
-            conclusion: v("X"),
-            premises: [implies(v("A"), v("X")), implies(v("X"), v("F"))],
-        })
-        const result = built.engine.evaluate({
-            variables: {
-                [built.variableId("A")]: true,
-                [built.variableId("F")]: false,
-                [built.variableId("X")]: null,
-            },
-            operatorAssignments: {
-                [built.rootIds[0]]: "accepted",
-                [built.rootIds[1]]: "accepted",
-            },
-        })
+        const built = buildMeetingConsequents()
+        const result = evaluateMeetingConsequents(built)
         const provenance = result.variableProvenance![built.variableId("X")]
         expect(provenance.origin).toBe("contested")
         expect(provenance.derivedBy).toBeUndefined()
@@ -164,64 +117,72 @@ describe("closure confluence", () => {
         ).toEqual([...built.rootIds].sort())
     })
 
-    it("contests a reader assertion a granted step contradicts", () => {
-        const negation = buildArgument({
-            conclusion: not(v("A")),
+    it("never contests a reader assertion a granted step contradicts", () => {
+        const built = buildArgument({
+            conclusion: v("X"),
+            premises: [implies(v("A"), v("X"))],
         })
-        const result = negation.engine.evaluate({
-            variables: { [negation.variableId("A")]: true },
-            operatorAssignments: {
-                [negation.conclusionRootId]: "accepted",
+        const result = built.engine.evaluate({
+            variables: {
+                [built.variableId("A")]: true,
+                [built.variableId("X")]: false,
             },
+            operatorAssignments: { [built.rootIds[0]]: "accepted" },
         })
-        const provenance = result.variableProvenance![negation.variableId("A")]
-        expect(provenance.value).toBe(CONTESTED)
-        expect(provenance.origin).toBe("contested")
-        expect(provenance.contestedBy?.[0].expressionId).toBe(
-            negation.conclusionRootId
-        )
+        const provenance = result.variableProvenance![built.variableId("X")]
+        expect(provenance).toEqual({ value: false, origin: "asserted" })
+        expect(result.contestedVariableIds).toEqual([])
+        // The disagreement is reported as a conflict with the reader instead.
+        expect(result.acceptanceConflicts).toEqual([
+            expect.objectContaining({
+                kind: "assignmentContradicted",
+                variableId: built.variableId("X"),
+            }),
+        ])
     })
 
-    it("reports contested variables even when every aggregate reads clean", () => {
-        // The forward rule carries only the told-true component, so a
-        // contested antecedent yields an uncontested `true` downstream. Here
-        // the disjunction's other arm is true, so nothing the reader can read
-        // off the aggregates records that P is pulled both ways.
+    it("reports a contested variable that every aggregate hides", () => {
+        // X is filled both ways by two steps. A third supporting premise is
+        // false under the reader's own values, and a Belnap conjunction with
+        // a false operand is false, so the supporting aggregate reads plain
+        // `false` rather than contested; the conclusion is the reader's own.
+        // Nothing the reader can read off the aggregates records X.
         const built = buildArgument({
             conclusion: v("Y"),
             premises: [
-                or(and(v("P"), v("Q")), v("R")),
-                implies(v("P"), v("Y")),
+                implies(v("A"), v("X")),
+                implies(v("B"), not(v("X"))),
+                implies(v("C"), v("D")),
             ],
         })
-        const innerAnd = built.engine
-            .getPremise(built.premiseIds[0])!
-            .getExpressions()
-            .find(
-                (expr) => expr.type === "operator" && expr.operator === "and"
-            )!
-
         const result = built.engine.evaluate({
             variables: {
-                [built.variableId("P")]: false,
-                [built.variableId("R")]: true,
+                [built.variableId("A")]: true,
+                [built.variableId("B")]: true,
+                [built.variableId("C")]: true,
+                [built.variableId("D")]: false,
+                [built.variableId("Y")]: true,
             },
-            operatorAssignments: {
-                [innerAnd.id]: "accepted",
-                [built.rootIds[1]]: "accepted",
-            },
+            operatorAssignments: Object.fromEntries(
+                built.rootIds.map((id) => [id, "accepted" as const])
+            ),
         })
 
-        // Every aggregate reads clean...
+        // No aggregate reads contested...
         expect(result.conclusionTrue).toBe(true)
         expect(result.isAdmissibleAssignment).toBe(true)
-        expect(result.survivingSupportingPremisesTrue).toBe(true)
+        expect(result.survivingSupportingPremisesTrue).toBe(false)
         expect(result.premisesHoldConclusionFalse).toBe(false)
         expect(result.premiseSetSatisfiable).toBe(true)
         expect(result.struckPremiseIds).toEqual([])
-        // ...and the conflict is still reported.
-        expect(result.contestedVariableIds).toEqual([built.variableId("P")])
-        expect(result.variableProvenance![built.variableId("P")].origin).toBe(
+        // ...the conflict list names only the reader's disagreement with
+        // C → D...
+        expect(
+            result.acceptanceConflicts?.map((conflict) => conflict.premiseId)
+        ).toEqual([built.premiseIds[2]])
+        // ...and the contested list is the one record of X.
+        expect(result.contestedVariableIds).toEqual([built.variableId("X")])
+        expect(result.variableProvenance![built.variableId("X")].origin).toBe(
             "contested"
         )
     })

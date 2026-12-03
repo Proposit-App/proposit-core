@@ -1,4 +1,8 @@
 import { describe, it, expect } from "vitest"
+import type {
+    TCoreLogicalOperatorType,
+    TCorePropositionalExpression,
+} from "../../src/lib/schemata/index.js"
 import {
     validateD1,
     validateD2,
@@ -20,6 +24,7 @@ import {
     makeCitationClaim,
     makeAxiomaticClaim,
 } from "./fixtures.js"
+import { and, buildArgument, implies, v } from "../evaluation/fixtures.js"
 
 // Convenience: a populated-form derivation premise for claim Q with the
 // given antecedent layout. The `antecedent` parameter is an array of
@@ -1270,6 +1275,175 @@ describe("grammar/derivable", () => {
     })
 
     // D-7 is a reserved code with no rule. No test block.
+
+    describe("D-8 inference consequent is a variable or a negated variable", () => {
+        // A compact tree: a claim name, an operator over operands, or a
+        // formula (parenthesis) node around one operand.
+        type TShape =
+            | string
+            | { op: TCoreLogicalOperatorType; kids: TShape[] }
+            | { formula: TShape }
+
+        const op = (
+            operator: TCoreLogicalOperatorType,
+            ...kids: TShape[]
+        ): TShape => ({ op: operator, kids })
+
+        /**
+         * One premise holding `tree`. Expression ids are the premise id
+         * followed by the path of positions from the root, so `p-1:1` is the
+         * root's second operand.
+         */
+        function contextFor(
+            tree: TShape,
+            premise: { derivedClaim?: string; citations?: string[] } = {}
+        ) {
+            const premiseId = "p-1"
+            const expressions: TCorePropositionalExpression[] = []
+            const names = new Set<string>()
+            const add = (
+                shape: TShape,
+                path: number[],
+                parentId: string | null
+            ): void => {
+                const common = {
+                    id: `${premiseId}:${path.join(".")}`,
+                    premiseId,
+                    parentId,
+                    position: path.length > 0 ? path[path.length - 1] : 0,
+                }
+                if (typeof shape === "string") {
+                    names.add(shape)
+                    expressions.push(
+                        makeVariableExpression({
+                            ...common,
+                            variableId: `v-${shape}`,
+                        })
+                    )
+                } else if ("formula" in shape) {
+                    expressions.push(makeFormulaExpression(common))
+                    add(shape.formula, [...path, 0], common.id)
+                } else {
+                    expressions.push(makeOperatorExpression(shape.op, common))
+                    shape.kids.forEach((kid, index) =>
+                        add(kid, [...path, index], common.id)
+                    )
+                }
+            }
+            add(tree, [], null)
+            const citations = new Set(premise.citations ?? [])
+            return buildContext({
+                premises: [
+                    premise.derivedClaim === undefined
+                        ? makeFreeformPremise({ id: premiseId })
+                        : makeDerivationPremise({
+                              id: premiseId,
+                              derivedClaimId: `claim-${premise.derivedClaim}`,
+                          }),
+                ],
+                expressions,
+                variables: [...names].map((name) =>
+                    makeClaimBoundVariable({
+                        id: `v-${name}`,
+                        claimId: `claim-${name}`,
+                        symbol: name,
+                    })
+                ),
+                claims: [...names].map((name) =>
+                    citations.has(name)
+                        ? makeCitationClaim({ id: `claim-${name}` })
+                        : makeNormalClaim({ id: `claim-${name}` })
+                ),
+            })
+        }
+
+        const d8 = (ctx: ReturnType<typeof contextFor>) =>
+            validateDerivable(ctx).filter(
+                (violation) => violation.code === "D-8"
+            )
+
+        const invalid: [string, TShape][] = [
+            ["A → (B ∧ C)", op("implies", "A", op("and", "B", "C"))],
+            ["A ↔ (B ∨ C)", op("iff", "A", op("or", "B", "C"))],
+            ["A → ¬¬B", op("implies", "A", op("not", op("not", "B")))],
+            [
+                "A → ¬(B ∧ C)",
+                op("implies", "A", op("not", op("and", "B", "C"))),
+            ],
+        ]
+        for (const [label, tree] of invalid) {
+            it(`reports ${label} on its consequent`, () => {
+                expect(d8(contextFor(tree))).toEqual([
+                    expect.objectContaining({
+                        tier: "derivable",
+                        code: "D-8",
+                        premiseId: "p-1",
+                        expressionId: "p-1:1",
+                    }),
+                ])
+            })
+        }
+
+        const valid: [string, TShape][] = [
+            ["A → B", op("implies", "A", "B")],
+            ["(A ∧ C) → B", op("implies", op("and", "A", "C"), "B")],
+            ["A → ¬B", op("implies", "A", op("not", "B"))],
+            ["A ↔ ¬B", op("iff", "A", op("not", "B"))],
+            ["A → (B)", op("implies", "A", { formula: "B" })],
+            ["A → ¬(B)", op("implies", "A", op("not", { formula: "B" }))],
+            ["B ∧ C at the root", op("and", "B", "C")],
+        ]
+        for (const [label, tree] of valid) {
+            it(`accepts ${label}`, () => {
+                expect(d8(contextFor(tree))).toEqual([])
+            })
+        }
+
+        it("accepts a populated derivation premise", () => {
+            const ctx = contextFor(op("implies", "cite", "Q"), {
+                derivedClaim: "Q",
+                citations: ["cite"],
+            })
+            expect(d8(ctx)).toEqual([])
+        })
+
+        it("accepts a naked-Q derivation premise", () => {
+            const ctx = contextFor("Q", { derivedClaim: "Q" })
+            expect(d8(ctx)).toEqual([])
+        })
+
+        it("leaves a derivation premise's consequent to D-1", () => {
+            const ctx = contextFor(op("implies", "cite", op("not", "Q")), {
+                derivedClaim: "Q",
+                citations: ["cite"],
+            })
+            const codes = validateDerivable(ctx).map(
+                (violation) => violation.code
+            )
+            expect(codes).toContain("D-1")
+            expect(codes).not.toContain("D-8")
+        })
+
+        it("covers the conclusion premise and is not part of the evaluable tier", () => {
+            const built = buildArgument({
+                conclusion: implies(v("A"), and(v("B"), v("C"))),
+            })
+            const codes = (tier: "evaluable" | "derivable" | "presentable") =>
+                built.engine.validate(tier).map((violation) => violation.code)
+            expect(codes("evaluable")).not.toContain("D-8")
+            expect(codes("derivable")).toContain("D-8")
+            expect(codes("presentable")).toContain("D-8")
+        })
+
+        it("never throws when a compound consequent is added", () => {
+            expect(() =>
+                buildArgument({
+                    conclusion: v("Z"),
+                    premises: [implies(v("A"), and(v("B"), v("C")))],
+                })
+            ).not.toThrow()
+        })
+    })
 
     describe("aggregator validateDerivable", () => {
         it("concatenates every per-rule validator's output", () => {

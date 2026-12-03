@@ -167,7 +167,7 @@ engine.bindVariableToPremise({
 
 ## Premises
 
-- `createPremise(options?)` and `createPremiseWithId(id, options?)` take `{ type?: "freeform" | "derivation", derivedClaimId?, extras?, symbol? }`. They return `{ result: PremiseEngine, changes }`.
+- `createPremise(options?)` and `createPremiseWithId(id, options?)` take `{ type?: "freeform" | "derivation", derivedClaimId?, extras?, symbol? }`. They return `{ result: PremiseEngine, changes }`. Always give `type` (or `derivedClaimId`) with the other options: an object with neither is stored whole as the premise's extra fields, so its `symbol` names nothing.
 - `removePremise(id)` also removes the variables bound to that premise and the expressions using them. If the removed premise was the conclusion of a standard argument, the remaining premise with the lowest id becomes the conclusion; with none left, no conclusion is set. The removed premise's `PremiseEngine` is detached: its `detached` property is `true`, it still answers reads, and every edit through it throws `DetachedPremiseError`.
 - `getPremise(id)`, `listPremises()`, `listPremiseIds()`.
 - On a `PremiseEngine`:
@@ -475,7 +475,7 @@ if (carried.status === "carried" && !carried.intoResponse) {
 
 - **Only `agree` answers carry**, and only links, never the response's other premises.
 - **A statement link carries fixed claim values** when what it says is exactly that: affirming `Q ∧ R` carries Q and R true, contradicting `P → Q` carries P true and Q false. Contradicting `Q ∧ R` says less than any fixed values would, so it carries nothing and is reported `notExpressible`. The expression is read with every claim free, even one the response itself cites.
-- **A reinforce carries `accepted` only at a premise root that is `implies` or `iff`.** At any other root, or below a root, accepting the operator would assert a statement, not a step. An undercut carries `rejected` wherever evaluation honours a rejection.
+- **A reinforce carries `accepted` only at a premise root that is `implies` or `iff`.** A reinforce says a step holds, and only an accepted conditional root is used to infer, so at any other root, or below a root, there is nothing to carry. An undercut carries `rejected` wherever evaluation honours a rejection.
 - **Every `agree` is accounted for**: each carried value lists its links in `sources`, and each link that carried nothing is in `notCarried` with its reason. Agreed links that fix something both ways all carry nothing (`conflict`).
 - **Into another response** (Z answers Y), the result is answers on Y's links (`intoResponse: true`, `linkAnswers`). Merge them with the reader's own answers on Y, then carry Y into X passing `{ ownLinkPremiseIds: Object.keys(readerAnswersOnY) }`: a link carried in from Z that disagrees with one of the reader's own is then dropped (`overriddenByOwn`) and reported in `collisions`, instead of cancelling the reader's answer.
 - **The reader's own value wins** every collision in `mergeCarriedInput`, and each collision is listed. Carried values enter `variables`, so attribution counts them as the reader's assertions.

@@ -3,14 +3,23 @@ import type { TCoreArgumentRoleState } from "../schemata/index.js"
 export type { TCoreArgumentRoleState }
 
 /**
- * The fourth truth value: the reader's assignments, run through the steps they
- * granted, force this both true and false.
+ * The fourth truth value: two steps the reader accepted, run on the reader's
+ * assignments, fill a variable the reader left unknown both true and false.
  *
  * Only evaluation produces it. A reader assigns `TCoreTrivalentValue`, and the
  * assignment types below deliberately exclude this literal so a caller cannot
  * feed it back in.
  */
 export const CONTESTED = "contested"
+
+/**
+ * The version of the rules evaluation follows, carried on every successful
+ * result as `evaluationRulesVersion`. It is raised whenever the same argument
+ * and input can evaluate to a different result, so a consumer that stores
+ * results can put it in the key it stores them under. A result without the
+ * field was produced before the rules were versioned.
+ */
+export const EVALUATION_RULES_VERSION = 1
 
 /** The type of {@link CONTESTED}. */
 export type TCoreContestedValue = typeof CONTESTED
@@ -40,9 +49,12 @@ export type TCoreResolvedVariableValues = Record<string, TCoreQuadrivalentValue>
 /**
  * Operator decision recorded by a reader.
  *
- * `"accepted"` grants the step: constraint propagation may derive values
- * through it. `"rejected"` withholds the step and **strikes the whole premise
- * the operator lives in** from the evaluated set — it asserts nothing, and in
+ * `"accepted"` says the reader agrees the relationship the formula states is
+ * correct; it asserts no value. An accepted `implies` or `iff` may then infer
+ * values, left to right, for variables the reader left unknown; an accepted
+ * `and`, `or`, `xor` or `not` infers nothing. `"rejected"` says the
+ * relationship is wrong and **strikes the whole premise the operator lives
+ * in** from the evaluated set — it asserts nothing about values, and in
  * particular never forces the expression or its children to `false`.
  */
 export type TCoreOperatorAssignment = "accepted" | "rejected"
@@ -204,6 +216,15 @@ export interface TCoreArgumentEvaluationOptions {
      */
     satisfiabilityForcedTrueVariableIds?: ReadonlySet<string>
     /**
+     * Variable IDs whose assigned value is a default nobody confirmed. Read
+     * only to fill `assignedBy` on an `assignmentContradicted` entry; it
+     * changes no value and nothing attribution credits to the reader.
+     * `ArgumentEngine.evaluateWithDefaults` supplies it. A caller that merges
+     * `deriveDefaultAssignment()` itself passes its own, or those values are
+     * reported as the reader's.
+     */
+    defaultVariableIds?: ReadonlySet<string>
+    /**
      * Premise-set satisfiability computed by the caller. Supplying it skips
      * the search — `checkArgumentValidity` computes it once and threads it
      * through its truth-table rows, where the surviving set never varies.
@@ -232,7 +253,8 @@ export interface TCoreArgumentEvaluationResult {
      * and still present in `supportingPremises` / `constraintPremises`, so a
      * consumer can render them crossed out — they are simply excluded from the
      * aggregates, from constraint propagation, and from the satisfiability
-     * search.
+     * search. A variable bound to a struck premise takes no value from it, and
+     * the satisfiability search lets that variable be true or false.
      *
      * The conclusion premise and derivation premises are never struck.
      */
@@ -272,30 +294,36 @@ export interface TCoreArgumentEvaluationResult {
      * root operator: they withhold the final inference, so the conclusion is
      * not established for them.
      *
-     * Nothing else moves. The conclusion premise is not struck and stays out
-     * of `struckPremiseIds`, its nested accepted operators keep propagating,
-     * and `conclusionTrue`, `premisesHoldConclusionFalse` and
-     * `conclusionAttribution` keep their values — an operator decision is
-     * never a truth value. A rejection of a nested operator inside the
+     * The conclusion premise is not struck: it stays out of
+     * `struckPremiseIds` and is evaluated and reported as usual, because an
+     * operator decision is never a truth value. The rejection changes values
+     * in one way only: a variable bound to the conclusion premise takes
+     * nothing from it, as for a struck premise, and what is worked out from
+     * that variable changes with it. A rejection of a nested operator inside the
      * conclusion premise is ignored and sets nothing.
      */
     conclusionInferenceRejected?: true
     /**
-     * Variable IDs whose value came out {@link CONTESTED}, sorted. Always
-     * present when `ok`, and **not** gated on `includeDiagnostics`.
+     * Variable IDs whose value came out {@link CONTESTED}, sorted: variables
+     * the reader left unknown that two accepted inferences filled with
+     * opposite values. A variable the reader assigned is never listed — a
+     * conflict between the reader and an accepted premise is in
+     * `acceptanceConflicts`. A variable bound to a premise of the same
+     * argument is listed only when an accepted step concluded a value for it.
+     * Always present when `ok`, and **not** gated on `includeDiagnostics`.
      *
      * Read this rather than inferring a conflict from the aggregates above.
-     * Propagation carries only the told-true component forward, so a contested
-     * variable can yield an uncontested `true` downstream and leave
+     * An accepted `implies` carries only the told-true component forward, so
+     * a contested variable can yield an uncontested `true` downstream, and a
+     * contested premise can hide behind a `false` aggregate, leaving
      * `conclusionTrue`, `isAdmissibleAssignment`,
      * `survivingSupportingPremisesTrue`, `premisesHoldConclusionFalse` and
-     * `premiseSetSatisfiable` all reading clean while the reader's inputs
-     * still force something both true and false. A non-empty array is the one
+     * `premiseSetSatisfiable` all reading clean. A non-empty array is the one
      * fact that always records it.
      *
      * Variable-keyed, covering every premise in the argument rather than only
      * `referencedVariableIds`. `variableProvenance[id].contestedBy` names the
-     * granted steps behind each entry.
+     * accepted steps behind each entry.
      */
     contestedVariableIds?: string[]
     /**
@@ -318,6 +346,45 @@ export interface TCoreArgumentEvaluationResult {
      */
     contestedClaimIds?: string[]
     /**
+     * Every conflict between the reader's values and a premise the reader
+     * accepted. Always present when `ok` (an empty array when there is
+     * nothing to report), and **not** gated on `includeDiagnostics` or
+     * `includeExpressionValues`.
+     *
+     * Inference never changes a value the reader assigned, so a premise the
+     * reader accepted can disagree with the reader's own values without
+     * anything coming out {@link CONTESTED}. This list is where that
+     * disagreement is reported. A conflict between two inferences is not
+     * listed here; it leaves the variable contested, in
+     * `contestedVariableIds`.
+     *
+     * Only premises that are not struck and whose root operator the reader
+     * accepted are looked at, the conclusion premise and derivation premises
+     * included. A premise whose root is undecided is left out even when a
+     * nested operator in it is accepted. Values are read after inference has
+     * run, and the list is computed whether or not inference was suppressed
+     * by an unsatisfiable premise set. A premise appears at most once across
+     * this list and `unresolvedAcceptances`. Sorted by `premiseId`, then
+     * `kind`, then `expressionId`.
+     *
+     * It also lists an accepted conditional that can infer nothing
+     * (`acceptedPremiseInert`).
+     */
+    acceptanceConflicts?: TCoreAcceptanceConflict[]
+    /**
+     * Accepted premises left unknown because inference never runs from right
+     * to left: each holds only if its left side takes a value nobody gave it.
+     * Not a conflict. Covers the same premises as `acceptanceConflicts`, and
+     * like it is always present when `ok` and never gated. Sorted by
+     * `premiseId`, then `expressionId`.
+     */
+    unresolvedAcceptances?: TCoreUnresolvedAcceptance[]
+    /**
+     * The {@link EVALUATION_RULES_VERSION} that produced this result. Always
+     * present when `ok`.
+     */
+    evaluationRulesVersion?: number
+    /**
      * Where the conclusion's truth came from. `assertedByReader` records that
      * the reader supplied a value for at least one claim the conclusion
      * premise references; `reachedWithoutAssertion` withholds all of them,
@@ -330,8 +397,9 @@ export interface TCoreArgumentEvaluationResult {
      * variable. `reachedWithoutAssertion` here asks whether the **same value**
      * returns once the reader's own assignment of that variable is withheld —
      * the conclusion asks whether it comes back `true`. Populated only when
-     * `includeDiagnostics: true`, and omitted entirely when no operator is
-     * accepted (nothing can be derived, so every answer would be `false`).
+     * `includeDiagnostics: true`, and omitted entirely when nothing can be
+     * derived — no `implies` or `iff` is accepted, or derivation is
+     * suppressed — since every answer would then be `false`.
      */
     claimAttribution?: Record<string, TCoreValueAttribution>
     /**
@@ -359,6 +427,91 @@ export interface TCoreArgumentEvaluationResult {
     variableProvenance?: Record<string, TCoreVariableProvenance>
 }
 
+/**
+ * Where an assigned value came from: the reader, an axiom (any variable in
+ * `forcedTrueVariableIds`), or a default nobody confirmed (any variable in
+ * `defaultVariableIds`).
+ */
+export type TCoreAssignedBy = "reader" | "axiom" | "default"
+
+/**
+ * An accepted premise whose value is unknown only because inference never runs
+ * from right to left; an entry of
+ * `TCoreArgumentEvaluationResult.unresolvedAcceptances`.
+ */
+export interface TCoreUnresolvedAcceptance {
+    premiseId: string
+    /** The whole left side of the premise's accepted `implies` or `iff`. */
+    expressionId: string
+    /**
+     * Every variable in the left side, once each, in reading order. It does
+     * not say that each of them needs a value.
+     */
+    variableIds: string[]
+    /** The value the left side as a whole needs for the premise to hold. */
+    neededValue: boolean
+}
+
+/**
+ * One conflict between the reader's values and a premise the reader accepted;
+ * an entry of `TCoreArgumentEvaluationResult.acceptanceConflicts`.
+ * Discriminated by `kind`.
+ */
+export type TCoreAcceptanceConflict =
+    | {
+          /**
+           * The premise's accepted `implies` or `iff` would infer a value
+           * for its consequent's variable that disagrees with the value the
+           * variable was assigned. The assigned value stands.
+           */
+          kind: "assignmentContradicted"
+          premiseId: string
+          /** The premise's root `implies` or `iff`. */
+          expressionId: string
+          /** The consequent's variable. */
+          variableId: string
+          /** The value the variable was assigned. */
+          assignedValue: boolean
+          /** Who assigned it. Only `"reader"` is a value someone gave. */
+          assignedBy: TCoreAssignedBy
+          /**
+           * What the step would have written into the variable, after a
+           * negated consequent's flip. {@link CONTESTED} when an `iff` has a
+           * contested left side.
+           */
+          inferredValue: TCoreQuadrivalentValue
+          /**
+           * The left side's variables whose values the step consumed, as on
+           * `TCoreDerivationStep`.
+           */
+          fromVariableIds: string[]
+      }
+    | {
+          /**
+           * The accepted premise evaluates `false` under the reader's values,
+           * and no `assignmentContradicted` entry explains it — typically a
+           * premise that does not infer, such as an accepted `and` or `or`,
+           * a conditional whose consequent `D-8` reports, or one that
+           * concludes a variable bound to a premise the values make false.
+           */
+          kind: "acceptedPremiseFalse"
+          premiseId: string
+          /** The premise's root. */
+          expressionId: string
+      }
+    | {
+          /**
+           * The premise's accepted `implies` or `iff` infers nothing, because
+           * its right side is not a variable or a negated variable (grammar
+           * rule `D-8`). Reported when the premise is not `false`; never for
+           * a derivation premise.
+           */
+          kind: "acceptedPremiseInert"
+          premiseId: string
+          /** The right side. */
+          expressionId: string
+      }
+
 /** Whether a value was supplied by the reader, and whether it holds without that. */
 export interface TCoreValueAttribution {
     /** `true` iff the reader supplied `true` or `false`. An explicit unknown is a decision, not an assertion. */
@@ -374,9 +527,9 @@ export type TCoreValueOrigin =
     | "contested"
     | "unassigned"
 
-/** The granted operator step that produced a derived value. */
+/** The accepted step that produced a derived value. */
 export interface TCoreDerivationStep {
-    /** The accepted operator expression that produced the value. */
+    /** The accepted `implies` or `iff` that produced the value. */
     expressionId: string
     /** The premise that operator lives in. */
     premiseId: string
@@ -400,12 +553,12 @@ export interface TCoreVariableProvenance {
     /** The immediate producing step; present iff `origin === "derived"`. */
     derivedBy?: TCoreDerivationStep
     /**
-     * Every granted step that contributed a truth component to a contested
-     * value, in a stable order; present iff `origin === "contested"`. The
-     * reader's own assertion is not a step and never appears here — compare
-     * `assignment.variables[id]` to see whether one of the two components came
-     * from the reader. `derivedBy` is absent for a contested value: naming one
-     * producing step is a lie once two steps disagree.
+     * Every accepted step that contributed a truth component to a contested
+     * value, in a stable order; present iff `origin === "contested"`. Only a
+     * variable the reader left unknown can be contested, so both components
+     * come from steps, except that a variable bound to a premise of the same
+     * argument may take one from its premise. `derivedBy` is absent for a contested value:
+     * naming one producing step is a lie once two steps disagree.
      */
     contestedBy?: TCoreDerivationStep[]
 }
@@ -413,10 +566,22 @@ export interface TCoreVariableProvenance {
 /** Options for `propagateOperatorConstraints`. */
 export interface TCorePropagationOptions {
     /**
-     * Premise IDs excluded from propagation entirely — their expressions are
-     * not indexed, so no operator inside them contributes a value.
+     * Premise IDs that contribute nothing, such as the premises the reader
+     * rejected. Their accepted steps infer nothing, and a variable bound to
+     * one of them takes no value from it, only what accepted steps in other
+     * premises conclude for that variable. To stop all inference while bound
+     * variables keep reading their premises, pass no accepted operators
+     * instead of excluding every premise.
      */
     excludedPremiseIds?: ReadonlySet<string>
+    /**
+     * Premise IDs that a variable bound to one of them takes no value from,
+     * while their own accepted steps still infer. `evaluateArgument` lists the
+     * conclusion premise here when the reader rejected its root operator.
+     * Premises in `excludedPremiseIds` are never read either and need not be
+     * repeated.
+     */
+    unreadPremiseIds?: ReadonlySet<string>
     /**
      * Variable IDs dropped from the seed before closure runs. Used by the
      * attribution counterfactual: withhold an assertion, then recompute from

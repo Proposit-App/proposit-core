@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { and, buildArgument, implies, v } from "./fixtures.js"
+import { and, buildArgument, implies, not, v } from "./fixtures.js"
 
 // A claim may be bound by more than one variable, and evaluation values each
 // one independently. `contestedClaimIds` joins the values of a claim's
@@ -56,16 +56,16 @@ describe("contested claims", () => {
     })
 
     it("reports the claim of a variable that is itself contested", () => {
-        // `A → X` and `X → F` granted with `A` true and `F` false drive `X`
-        // both ways, and with it everything else on the chain.
+        // `A → X` and `B → ¬X` granted with `A` and `B` true fill the
+        // unknown `X` both ways.
         const { engine, variableId, rootIds } = buildArgument({
             conclusion: v("X"),
-            premises: [implies(v("A"), v("X")), implies(v("X"), v("F"))],
+            premises: [implies(v("A"), v("X")), implies(v("B"), not(v("X")))],
         })
         const result = engine.evaluate({
             variables: {
                 [variableId("A")]: true,
-                [variableId("F")]: false,
+                [variableId("B")]: true,
             },
             operatorAssignments: {
                 [rootIds[0]]: "accepted",

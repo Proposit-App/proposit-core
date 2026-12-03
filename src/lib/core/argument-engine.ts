@@ -3829,12 +3829,18 @@ export class ArgumentEngine<
                 merged[variableId] = value
             }
         }
+        const defaultVariableIds = new Set(options?.defaultVariableIds)
+        for (const variableId of Object.keys(defaults)) {
+            if (overrides === undefined || !(variableId in overrides)) {
+                defaultVariableIds.add(variableId)
+            }
+        }
         return this.evaluate(
             {
                 variables: merged,
                 operatorAssignments: { ...operatorAssignments },
             },
-            options
+            { ...options, defaultVariableIds }
         )
     }
 

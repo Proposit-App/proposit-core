@@ -1,6 +1,6 @@
 tcw-version: 4.0.0
-title: Count a reader's acceptance of an and or not root as the reader's assertion
-stage: spec
+title: Only conditionals infer, and a reader's values always win
+stage: completed
 priority: medium
 effort: low
 complexity: medium

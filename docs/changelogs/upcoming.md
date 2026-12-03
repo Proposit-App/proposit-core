@@ -1,6 +1,103 @@
 # Upcoming changelog
 
+## Changed
+
+- `closeUnderAcceptedOperators` (`src/lib/core/evaluation/propagation.ts`),
+  and so `propagateOperatorConstraints` and `evaluateArgument`: the loop acts
+  only on an accepted `implies` or `iff`. The `not`, `and`, `or` and `xor`
+  rules are removed, as are the backward half of `implies` (modus tollens) and
+  the right-to-left direction of `iff`. `implies` writes `true` into its
+  consequent when the antecedent has a true component; `iff` writes the
+  antecedent's value when it is not unknown.
+- The consequent write (`writeConsequent`, replacing `mergeIntoChild` and
+  `resolveLeafVariableId`) looks through formula nodes and writes into a
+  variable, or the opposite value into a `not` over a variable; any other
+  consequent receives nothing. The shape test is `resolveConsequentTarget` in
+  the new internal module `src/lib/core/evaluation/consequent.ts`, shared with
+  `D-8` and the conflict check.
+- The reader set (variables with a non-null seed value after
+  `withheldVariableIds`) is now load-bearing: a write into it does nothing and
+  records no contribution, so a reader-assigned variable is always
+  `asserted` and never `CONTESTED`. Writes elsewhere still join in the
+  knowledge order; a step writing `CONTESTED` through `iff` is recorded as
+  contributing both components.
+- `closeUnderAcceptedOperators` works out the value of each variable bound to
+  a premise of the same argument and returns it in `variables`. A variable
+  whose premise the seed decides is fixed for the run; any other joins its
+  premise's current value, in the main loop, with what accepted steps write
+  into it. A value seeded on the variable itself is dropped. Before, the
+  closure never read the premise. Such a variable has a provenance entry only
+  when a step wrote into it. A variable bound to a premise in
+  `excludedPremiseIds` takes nothing from that premise, only what accepted
+  steps write into it.
+- `evaluateArgument` passes only the struck premises as `excludedPremiseIds`.
+  When a contradictory premise set suppresses inference, it runs the closure
+  with no operator decisions instead of excluding every premise, so variables
+  bound to premises that are not struck keep their values.
+- `evaluateArgument` also passes the new `unreadPremiseIds`: the struck
+  premises, plus the conclusion premise when its root operator is rejected. A
+  variable bound to one of them takes nothing from it. Unlike
+  `excludedPremiseIds`, it leaves the premise's own accepted steps alone.
+- The satisfiability search (`isPremiseSetSatisfiable`,
+  `findSatisfyingAssignment`): a variable bound to a premise of the same
+  argument that is listed in `freeVariableIds` is now a column, read from the
+  row instead of from its premise, and its premise's variables are not pulled
+  into the group. `evaluateArgument` lists the variables bound to a rejected
+  premise. `createPremiseBoundResolver` takes the free ids as an optional third
+  argument.
+- `evaluateArgument` evaluates premises, and the attribution counterfactual,
+  with the closure's values rather than `createPremiseBoundResolver`, which is
+  now used only by the satisfiability search. `assignment.variables` on the
+  result therefore holds each named premise-bound variable's value.
+- `evaluateArgument`: `canDerive` (which gates `claimAttribution` and the
+  attribution shortcut) is true only when an `implies` or `iff` is accepted
+  and derivation is not suppressed.
+- Carrying (`src/lib/core/response/carry.ts`, `nonConditionalRoot` in
+  `src/lib/types/response.ts`): behaviour unchanged; the stated reason is
+  now that only an accepted conditional root is used to infer.
+
+- Comments that described rollback as replacing the variable manager or the
+  premise engines (`ArgumentEngine` normalization re-entrance guard and
+  `asClaimVariableContext`, `PremiseEngine.asReadContext`) now describe the
+  in-place restore.
+- Docs: `README.md`'s `removePremise` cascade row said the conclusion
+  becomes unset; it states the lowest-id promotion, as does
+  `skills/proposit-core/docs/building-arguments.md`. `docs/api-reference.md`
+  headings for `getPremise`, `listPremises`, `getConclusionPremise` and
+  `listSupportingPremises` named the old `PremiseManager` type.
+
 ## Added
+
+- `TCoreArgumentEvaluationResult.acceptanceConflicts`
+  (`TCoreAcceptanceConflict`) and `.unresolvedAcceptances`
+  (`TCoreUnresolvedAcceptance`), both computed by `collectAcceptanceReports` in
+  `argument-evaluation.ts` after the closure and premise evaluations, over
+  every premise that is not struck and whose root (formula nodes looked
+  through) is accepted. At most one entry per premise across the two. Values
+  are read with `evaluateSubtree` from the closure's result. Computed under
+  suppression too.
+- `EVALUATION_RULES_VERSION` (1) and `evaluationRulesVersion` on every `ok`
+  result.
+- `TCoreArgumentEvaluationOptions.defaultVariableIds`, filled by
+  `evaluateWithDefaults` and read only for `assignedBy` (`TCoreAssignedBy`) on
+  `assignmentContradicted`.
+- `TCorePropagationOptions.unreadPremiseIds`.
+- `getInternallyBoundPremiseId` (internal, `premise-resolver.ts`): the one test
+  for a variable bound to a premise of the same argument.
+- Grammar rule `D-8` (`validateD8` in
+  `src/lib/grammar/validators/derivable.ts`, added to `validateDerivable`;
+  `"D-8"` added to `GrammarRuleCodeSchema`). Skips derivation premises.
+- Tests: new `test/evaluation/conditional-inference.test.ts` (the before/after
+  cases, non-conditional acceptances, forward-only inference, reader values,
+  conflicts, premise-bound antecedents and consequents, order independence, attribution
+  gating); `buildArgument` in `test/evaluation/fixtures.ts` takes
+  `premiseBoundVariables`; a `D-8` block in
+  `test/grammar/derivable.test.ts`. `test/evaluation/xor-propagation.test.ts`
+  is replaced by `xor-acceptance.test.ts`; tests in `operator-decisions`,
+  `evaluation`, `confluence`, `contested-claims` and `response-carry` that
+  pinned the removed rules or a contested reader value now pin the new
+  behaviour, with the merge covered by two conditionals filling one unknown
+  variable both ways.
 
 - `PremiseEngine.detached` (public read-only getter, declared on
   `TPremiseIdentity`), backed by a private `removedFromArgument` flag. A new
@@ -89,15 +186,3 @@
   undone too, notifies once per undo. On a premise, `onMutate` calls go
   through a private `announceMutation()` that counts them; a failed premise
   edit that had announced a change announces again after restoring.
-
-## Changed
-
-- Comments that described rollback as replacing the variable manager or the
-  premise engines (`ArgumentEngine` normalization re-entrance guard and
-  `asClaimVariableContext`, `PremiseEngine.asReadContext`) now describe the
-  in-place restore.
-- Docs: `README.md`'s `removePremise` cascade row said the conclusion
-  becomes unset; it states the lowest-id promotion, as does
-  `skills/proposit-core/docs/building-arguments.md`. `docs/api-reference.md`
-  headings for `getPremise`, `listPremises`, `getConclusionPremise` and
-  `listSupportingPremises` named the old `PremiseManager` type.
