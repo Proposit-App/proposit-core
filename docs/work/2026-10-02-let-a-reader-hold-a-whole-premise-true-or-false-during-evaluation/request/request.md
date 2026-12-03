@@ -39,3 +39,7 @@ The draft applied the join in `evaluatePremise`, reached through `TEvaluablePrem
 
   Add the reason the carrying spec gives for each `notExpressible` case it replaces.
 - **Overlap.** If holds on nested expressions are ever wanted, they would overlap a premise hold at premise roots. Decide now whether premise holds are the final form.
+
+## Added 2026-12-03
+
+A reader cannot reject a premise that is a single claim or its negation, because it has no step to accept or reject. When two such premises contradict each other, nothing is inferred anywhere in the argument, and the reader has no way to remove either one. Example: the premises are "Coffee is healthy", "Coffee is not healthy" and "If it rained, the street is wet". The reader says coffee is healthy and that it rained, and the street stays unknown. Consider letting a reader leave out such a premise, as well as hold it true or false. Found by an outside opinion on the evaluation rules.
