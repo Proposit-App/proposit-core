@@ -36,6 +36,7 @@ import {
 } from "../checksum-config.js"
 import { ChangeCollector } from "./change-collector.js"
 import { computeHash, entityChecksum } from "./checksum.js"
+import { DetachedPremiseError } from "./detached-premise-error.js"
 import { InvariantViolationError } from "./invariant-violation-error.js"
 import type {
     TExpressionInput,
@@ -177,8 +178,8 @@ export class PremiseEngine<
     /**
      * True once the premise this object stands for has been removed from
      * the argument that held it, by `removePremise` or by a rollback to a
-     * state without it. A detached premise refuses every edit with an
-     * error, and its reads keep describing the premise as it was when it
+     * state without it. A detached premise refuses every edit with a
+     * `DetachedPremiseError`, and its reads keep describing the premise as it was when it
      * left. A premise engine built on its own is never detached.
      */
     public get detached(): boolean {
@@ -209,9 +210,7 @@ export class PremiseEngine<
 
     private assertAttached(): void {
         if (this.removedFromArgument) {
-            throw new Error(
-                `Premise "${this.premise.id}" is no longer part of its argument (its detached property is true): it was removed and can no longer be changed.`
-            )
+            throw new DetachedPremiseError(this.premise.id)
         }
     }
 

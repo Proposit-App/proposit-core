@@ -1360,7 +1360,7 @@ Returns this premise's ID.
 
 ### `detached` → `boolean`
 
-Read-only. `true` once this premise is no longer part of its argument — it was removed with `removePremise`, or a rollback restored a state without it. A detached premise keeps answering reads as it was when it left (its expressions, its data, its variables at that moment), but every edit through it throws an `Error` saying so, and it no longer follows the argument's later changes. `false` for every premise the argument holds and for a premise engine built on its own.
+Read-only. `true` once this premise is no longer part of its argument — it was removed with `removePremise`, or a rollback restored a state without it. A detached premise keeps answering reads as it was when it left (its expressions, its data, its variables at that moment), but every edit through it throws a [`DetachedPremiseError`](#detachedpremiseerror), and it no longer follows the argument's later changes. `false` for every premise the argument holds and for a premise engine built on its own.
 
 ---
 
@@ -3171,6 +3171,10 @@ These codes are emitted as `TInvariantViolation.code` values by `ClaimLibrary`, 
 | `AXIOM_NOT_FOUND`                       | `ClaimAxiomLibrary.remove()`                                      | Calling `remove(id)` with an id that does not exist in the axiom library.                                                                                            |
 | `LEGACY_CLAIM_CITATION_SHAPE`           | `ClaimCitationLibrary.fromSnapshot` / `PropositCore.fromSnapshot` | Snapshot uses pre-v0.12 wrapper key (`claimCitations`) or per-entity legacy field names (`citingClaimId`/`sourceClaimId`). Run the v0.12 CLI migration.              |
 | `LEGACY_MISSING_AXIOM_SLOT`             | `PropositCore.fromSnapshot`                                       | Snapshot lacks an `axioms` slot (pre-v0.12 data). Run the v0.12 CLI migration.                                                                                       |
+
+### `DetachedPremiseError`
+
+Thrown by every edit made through a `PremiseEngine` whose [`detached`](#detached--boolean) property is `true`: its premise is no longer part of its argument. Nothing changes. Exposes `premiseId: string`.
 
 ### `InvalidArgumentStructureError`
 

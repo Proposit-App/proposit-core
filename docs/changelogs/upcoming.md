@@ -9,7 +9,9 @@
   drops the expression index and all six callbacks, and sets the flag; it is
   idempotent. A private `assertAttached()` runs first in `withValidation`
   (ahead of the nested-call shortcut) and in `loadExpressions`, so every
-  edit throws on a detached premise. Tests: `test/core/snapshots.test.ts`
+  edit throws on a detached premise: the new exported
+  `DetachedPremiseError` (`src/lib/core/detached-premise-error.ts`), with a
+  `premiseId`. Tests: `test/core/snapshots.test.ts`
   ("PremiseEngine — detached").
 - `@internal` `VariableManager.resetFromSnapshot` and
   `PremiseEngine.resetFromSnapshot`, which reset an existing object from a

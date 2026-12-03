@@ -305,6 +305,7 @@ export * from "./conversation/index.js"
 // Errors
 // ---------------------------------------------------------------------------
 
+export { DetachedPremiseError } from "./core/detached-premise-error.js"
 export { InvariantViolationError } from "./core/invariant-violation-error.js"
 export {
     InvalidArgumentStructureError,

@@ -20,6 +20,7 @@ Class lib.ClaimAxiomLibrary
 Class lib.ClaimCitationLibrary
 Class lib.ClaimLibrary
 Class lib.ConversationClosedError
+Class lib.DetachedPremiseError
 Class lib.ForkLibrary
 Class lib.ForkNamespace
 Class lib.InvalidArgumentStructureError
@@ -55,6 +56,7 @@ Constructor lib.ClaimAxiomLibrary.constructor (1)
 Constructor lib.ClaimCitationLibrary.constructor (1)
 Constructor lib.ClaimLibrary.constructor (1)
 Constructor lib.ConversationClosedError.constructor (1)
+Constructor lib.DetachedPremiseError.constructor (1)
 Constructor lib.ForkLibrary.constructor (1)
 Constructor lib.ForkNamespace.constructor (1)
 Constructor lib.InvalidArgumentStructureError.constructor (1)
@@ -443,6 +445,8 @@ Method lib.ClaimLibrary.validate (1)
 Method lib.ClaimLibrary.withValidation (1)
 Method lib.ConversationClosedError.captureStackTrace (1)
 Method lib.ConversationClosedError.prepareStackTrace (1)
+Method lib.DetachedPremiseError.captureStackTrace (1)
+Method lib.DetachedPremiseError.prepareStackTrace (1)
 Method lib.ForkLibrary.fromSnapshot (1)
 Method lib.ForkLibrary.snapshot (1)
 Method lib.ForkLibrary.validate (1)
@@ -4367,6 +4371,12 @@ Property lib.CoreVariableForkRecordSchema.forkId
 Property lib.CoreVariableForkRecordSchema.forkedFromArgumentId
 Property lib.CoreVariableForkRecordSchema.forkedFromArgumentVersion
 Property lib.CoreVariableForkRecordSchema.forkedFromEntityId
+Property lib.DetachedPremiseError.cause
+Property lib.DetachedPremiseError.message
+Property lib.DetachedPremiseError.name
+Property lib.DetachedPremiseError.premiseId
+Property lib.DetachedPremiseError.stack
+Property lib.DetachedPremiseError.stackTraceLimit
 Property lib.ForkLibrary.arguments
 Property lib.ForkLibrary.claims
 Property lib.ForkLibrary.constructor.TArgFork.entityId

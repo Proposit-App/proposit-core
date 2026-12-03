@@ -7,7 +7,8 @@
   when the premise leaves its argument: when it is removed with
   `removePremise`, or when a `rollback` restores a state that does not
   contain it. A detached premise still answers reads as it was when it left,
-  but every edit through it throws.
+  but every edit through it throws the new exported `DetachedPremiseError`,
+  which carries the `premiseId`, so you can catch exactly this case.
 
 ## Fixed
 
