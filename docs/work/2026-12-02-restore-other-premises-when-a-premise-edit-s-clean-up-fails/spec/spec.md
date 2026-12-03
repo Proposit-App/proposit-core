@@ -114,8 +114,8 @@ only added cost is holding the copies until the outer edit ends.
 - An edit inside `ArgumentEngine.withValidation` also does this; the argument
   restores everything afterwards anyway.
 
-A throwaway prototype of this design passed all existing tests and the four
-reproductions (three premise edits and `normalize()`).
+A throwaway prototype of this design passed all existing tests and criteria
+1-9 below. At `d931c6a9`, criteria 1-7 fail and 8-9 pass.
 
 ### Alternatives rejected
 
