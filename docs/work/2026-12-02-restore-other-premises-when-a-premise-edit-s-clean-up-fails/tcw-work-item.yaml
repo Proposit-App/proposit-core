@@ -1,4 +1,4 @@
 tcw-version: 4.2.0
 title: Restore other premises when a premise edit's clean-up fails
-stage: plan
+stage: implement
 priority: medium
