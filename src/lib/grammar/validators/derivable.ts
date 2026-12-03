@@ -7,7 +7,7 @@
 // D-4 axiomatic claim placement (only in derivation antecedent)
 // D-5 citation claim placement (only in derivation antecedent)
 // D-6 derivation premise role (supporting, not conclusion)
-// D-8 inference consequent is a variable or a negated variable
+// D-8 a conditional can infer into a variable or a negated variable
 
 import type { TViolation } from "../types.js"
 import type { TValidatorContext } from "./context.js"
@@ -19,7 +19,7 @@ import type {
 } from "../../schemata/index.js"
 import type { TChildMap } from "./tree-views.js"
 import {
-    resolveConsequentTarget,
+    listInferenceDirections,
     resolveInferenceRoot,
 } from "../../core/evaluation/consequent.js"
 import { buildChildMap, buildExpressionsById } from "./tree-views.js"
@@ -518,15 +518,15 @@ export function validateD6(ctx: TValidatorContext): readonly TViolation[] {
 // 'D-7' reserved — not used.
 
 /**
- * D-8 — Inference consequent is a variable or a negated variable. In every
- * premise whose root is `implies` or `iff`, the root's second operand,
- * looked through formula nodes, is a `variable` expression or a
- * `not` over one (looked through formula nodes again).
+ * D-8 — A conditional can infer into a variable or a negated variable. In
+ * every premise whose root is `implies`, the root's second operand is a
+ * `variable` expression or a `not` over one, looked through formula nodes. In
+ * every premise whose root is `iff`, at least one operand is.
  *
- * Evaluation infers only through such a consequent: an accepted conditional
- * with any other consequent infers nothing, so this rule tells the author
- * the premise cannot do what an inference is for. It never throws on edit,
- * and the premise still evaluates.
+ * Evaluation infers only into such a side: an accepted conditional without one
+ * infers nothing, so this rule tells the author the premise cannot do what an
+ * inference is for. It never throws on edit, and the premise still evaluates.
+ * The violation names the second operand.
  *
  * Derivation premises are skipped, because D-1 already requires a bare
  * variable consequent there and one defect should be reported once. The
@@ -546,16 +546,14 @@ export function validateD8(ctx: TValidatorContext): readonly TViolation[] {
         // The second operand in position order, as evaluation reads it.
         const operands = getChildren(root.id)
         if (operands.length < 2) continue
-        const consequent = operands[1]
-        if (resolveConsequentTarget(consequent, getChildren) !== undefined)
-            continue
+        if (listInferenceDirections(root, getChildren).length > 0) continue
         violations.push({
             tier: "derivable",
             code: "D-8",
-            message: `premise ${p.id} has a consequent that is not a variable or a negated variable, so accepting it infers nothing`,
+            message: `premise ${p.id} has ${root.operator === "iff" ? "no side that is" : "a consequent that is not"} a variable or a negated variable, so accepting it infers nothing`,
             argumentId: ctx.argument.id,
             premiseId: p.id,
-            expressionId: consequent.id,
+            expressionId: operands[1].id,
         })
     }
 

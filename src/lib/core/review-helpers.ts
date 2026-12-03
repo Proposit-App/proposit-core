@@ -167,6 +167,10 @@ export interface TCanonicalizeOperatorAssignmentsInput {
  * assignments via `TEvaluablePremise.getDecidableOperatorExpressions()`,
  * then layers `expressionOverrides` on top.
  *
+ * **`not` is left out**: a `not` operator is never decided. Accepting a premise
+ * whose root is `not` records nothing for that root, so evaluation reports
+ * nothing about accepting it.
+ *
  * **Overrides without matching premiseScope**: An override whose parent
  * premise is not listed in `premiseScope` is still applied verbatim. This
  * lets the review wizard collect expression-level decisions without

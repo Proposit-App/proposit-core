@@ -1364,7 +1364,10 @@ describe("grammar/derivable", () => {
 
         const invalid: [string, TShape][] = [
             ["A → (B ∧ C)", op("implies", "A", op("and", "B", "C"))],
-            ["A ↔ (B ∨ C)", op("iff", "A", op("or", "B", "C"))],
+            [
+                "(A ∧ D) ↔ (B ∨ C)",
+                op("iff", op("and", "A", "D"), op("or", "B", "C")),
+            ],
             ["A → ¬¬B", op("implies", "A", op("not", op("not", "B")))],
             [
                 "A → ¬(B ∧ C)",
@@ -1389,6 +1392,8 @@ describe("grammar/derivable", () => {
             ["(A ∧ C) → B", op("implies", op("and", "A", "C"), "B")],
             ["A → ¬B", op("implies", "A", op("not", "B"))],
             ["A ↔ ¬B", op("iff", "A", op("not", "B"))],
+            ["A ↔ (B ∨ C)", op("iff", "A", op("or", "B", "C"))],
+            ["(B ∨ C) ↔ ¬A", op("iff", op("or", "B", "C"), op("not", "A"))],
             ["A → (B)", op("implies", "A", { formula: "B" })],
             ["A → ¬(B)", op("implies", "A", op("not", { formula: "B" }))],
             ["B ∧ C at the root", op("and", "B", "C")],

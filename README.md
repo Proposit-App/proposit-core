@@ -577,7 +577,7 @@ flowchart LR
 
 Assignments use `TCoreExpressionAssignment`, which carries both variable truth values (three-valued: `true`, `false`, or `null` for unknown) and the reader's operator decisions (`"accepted"`, `"rejected"`, or absent).
 
-**An operator decision is not a truth value.** `"accepted"` says the reader agrees the relationship the formula states is correct; it asserts no value. Only an accepted `implies` or `iff` is then used to infer, left to right only (an accepted `A → B` with `A` true gives `B` true; an accepted `A ↔ B` gives `B` the value of `A`), and only into variables the reader left unknown — a value the reader assigned is never changed. The consequent must be a variable or a negated variable (rule `D-8`). An accepted `and`, `or`, `xor` or `not` infers nothing. When the reader's own values conflict with a premise they accepted, the result lists it in `acceptanceConflicts`. `"rejected"` says the relationship is wrong and strikes the whole premise the operator lives in from the evaluated set — it asserts nothing, and never forces the expression or its children to `false`. The conclusion premise and derivation premises are never struck; a struck premise is still evaluated and still returned, so you can render it crossed out. Derivation premises are also not counted among the supporting premises: `survivingSupportingPremisesTrue` and `survivingSupportingPremiseCount` range over authored support only, so a reader's answer about a claim the argument reaches only through its citation does not move them.
+**An operator decision is not a truth value.** `"accepted"` says the reader agrees the relationship the formula states is correct; it asserts no value. Only an accepted `implies` or `iff` is then used to infer (an accepted `A → B` with `A` true gives `B` true, and nothing flows back; an accepted `A ↔ B` gives either side the value of the other), and only into variables the reader left unknown — a value the reader assigned is never changed. The side that receives a value must be a variable or a negated variable (rule `D-8`). An accepted `and`, `or`, `xor` or `not` infers nothing. When the reader's own values conflict with a premise they accepted, the result lists it in `acceptanceConflicts`. `"rejected"` says the relationship is wrong and strikes the whole premise the operator lives in from the evaluated set — it asserts nothing, and never forces the expression or its children to `false`. The conclusion premise and derivation premises are never struck; a struck premise is still evaluated and still returned, so you can render it crossed out. Derivation premises are also not counted among the supporting premises: `survivingSupportingPremisesTrue` and `survivingSupportingPremiseCount` range over authored support only, so a reader's answer about a claim the argument reaches only through its citation does not move them.
 
 ```typescript
 const result = eng.evaluate({
@@ -914,17 +914,17 @@ In v1.0 there is no `ManagedDerivationPremiseEngine` subclass — derivation-pre
 
 ### Premises — Evaluable / Derivable violations (returned by `validate`)
 
-| Invalid construction                                                                   | Rule code | Tier      |
-| -------------------------------------------------------------------------------------- | --------- | --------- |
-| Derivation premise expression tree lacks the consequent variable                       | `E-5`     | Evaluable |
-| Normal claim has more than one paired derivation premise                               | `E-6`     | Evaluable |
-| Derivation premise's populated form is not `IMPLIES(c, Q)` or `IMPLIES(OR, Q)`         | `D-1`     | Derivable |
-| Derivation premise antecedent has a single citation not wrapped as `IMPLIES(c, Q)`     | `D-2`     | Derivable |
-| Derivation premise antecedent mixes axiom-bound and citation-bound variables           | `D-3`     | Derivable |
-| Variable bound to an axiomatic claim appears outside a derivation premise's antecedent | `D-4`     | Derivable |
-| Variable bound to a citation claim appears outside a derivation premise's antecedent   | `D-5`     | Derivable |
-| Derivation premise has `role: "conclusion"`                                            | `D-6`     | Derivable |
-| `implies`/`iff` premise whose consequent is not a variable or a negated variable       | `D-8`     | Derivable |
+| Invalid construction                                                                                           | Rule code | Tier      |
+| -------------------------------------------------------------------------------------------------------------- | --------- | --------- |
+| Derivation premise expression tree lacks the consequent variable                                               | `E-5`     | Evaluable |
+| Normal claim has more than one paired derivation premise                                                       | `E-6`     | Evaluable |
+| Derivation premise's populated form is not `IMPLIES(c, Q)` or `IMPLIES(OR, Q)`                                 | `D-1`     | Derivable |
+| Derivation premise antecedent has a single citation not wrapped as `IMPLIES(c, Q)`                             | `D-2`     | Derivable |
+| Derivation premise antecedent mixes axiom-bound and citation-bound variables                                   | `D-3`     | Derivable |
+| Variable bound to an axiomatic claim appears outside a derivation premise's antecedent                         | `D-4`     | Derivable |
+| Variable bound to a citation claim appears outside a derivation premise's antecedent                           | `D-5`     | Derivable |
+| Derivation premise has `role: "conclusion"`                                                                    | `D-6`     | Derivable |
+| `implies` premise whose consequent is not a variable or a negated variable, or `iff` premise with no such side | `D-8`     | Derivable |
 
 Naked-Q (a derivation premise whose tree is a single variable bound to `derivedClaimId`) is a **valid Derivable state** in v1.0 — it represents "no support given yet" and is not flagged by `validate('derivable')`. `evaluate()` and `checkValidity()` **skip** naked-Q derivation premises (they neither assert their consequent nor support its derivation); this replaces the pre-1.0 `DERIVATION_STRUCTURE_INVALID_AT_EVALUATION` throw. Server-side publish-time pruning deletes naked-Q derivation premises before storage, so post-publish arguments never carry them.
 
@@ -1335,7 +1335,7 @@ proposit-core <id> <ver> analysis export [--json]
 `analysis create` without a filename names the file `analysis-1.json`, then `analysis-2.json`, and so on; `--file` defaults to the latest analysis file throughout. Key subcommands:
 
 - **`set-operator … rejected`** — records a rejection against an operator, which strikes its whole premise from the evaluated set. The premise is still evaluated and reported; it simply stops contributing, and nothing is forced `false`.
-- **`set-operator … accepted`** — records that the reader agrees with the step. An accepted `implies` or `iff` carries values forward, from its left side into a right side the reader left unknown; accepting any other operator asserts agreement and carries nothing; **`unset`** clears the decision (normal computation). `set-all-operators` sets every operator at once.
+- **`set-operator … accepted`** — records that the reader agrees with the step. An accepted `implies` carries values from its left side into its right side, and an accepted `iff` in both directions, into claims the reader left unknown; accepting any other operator asserts agreement and carries nothing; **`unset`** clears the decision (normal computation). `set-all-operators` sets every operator at once.
 - **`evaluate`** — resolves symbol→ID, evaluates the argument, and reports the facts: admissibility, surviving support, struck premises, the conclusion's value and attribution, and premise-set satisfiability.
 - **`check-validity`** — runs the full truth-table search (`--mode first-counterexample|exhaustive`). Any other `--mode` value is refused with an error.
 - **`validate-argument`** — checks that the argument is ready to evaluate (a conclusion is set, the premises are well-formed, and so on). `--tier <tier>` also checks the grammar rules from Structural down to that tier (`structural`, `evaluable`, `derivable` or `presentable`), in addition to the readiness checks rather than instead of them, so a tier never reports `ok` for an argument the plain command calls `invalid`. Each rule broken prints as `<tier> <code>: <message>`, for example `presentable P-6: …`; with `--json`, the output gains `tier` and a `violations` array.

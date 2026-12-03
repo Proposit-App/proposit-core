@@ -50,9 +50,10 @@ export type TCoreResolvedVariableValues = Record<string, TCoreQuadrivalentValue>
  * Operator decision recorded by a reader.
  *
  * `"accepted"` says the reader agrees the relationship the formula states is
- * correct; it asserts no value. An accepted `implies` or `iff` may then infer
- * values, left to right, for variables the reader left unknown; an accepted
- * `and`, `or`, `xor` or `not` infers nothing. `"rejected"` says the
+ * correct; it asserts no value. An accepted `implies` may then infer values
+ * from left to right, and an accepted `iff` in both directions, for variables
+ * the reader left unknown; an accepted `and`, `or`, `xor` or `not` infers
+ * nothing. `"rejected"` says the
  * relationship is wrong and **strikes the whole premise the operator lives
  * in** from the evaluated set — it asserts nothing about values, and in
  * particular never forces the expression or its children to `false`.
@@ -372,8 +373,10 @@ export interface TCoreArgumentEvaluationResult {
      */
     acceptanceConflicts?: TCoreAcceptanceConflict[]
     /**
-     * Accepted premises left unknown because inference never runs from right
-     * to left: each holds only if its left side takes a value nobody gave it.
+     * Accepted premises left unknown because inference cannot write into one
+     * of their sides: each holds only if that side takes a value nobody gave
+     * it. The side is the left one of an `implies`, or the compound one of an
+     * `iff`.
      * Not a conflict. Covers the same premises as `acceptanceConflicts`, and
      * like it is always present when `ok` and never gated. Sorted by
      * `premiseId`, then `expressionId`.
@@ -435,20 +438,23 @@ export interface TCoreArgumentEvaluationResult {
 export type TCoreAssignedBy = "reader" | "axiom" | "default"
 
 /**
- * An accepted premise whose value is unknown only because inference never runs
- * from right to left; an entry of
+ * An accepted premise whose value is unknown because inference cannot write
+ * into one of its sides; an entry of
  * `TCoreArgumentEvaluationResult.unresolvedAcceptances`.
  */
 export interface TCoreUnresolvedAcceptance {
     premiseId: string
-    /** The whole left side of the premise's accepted `implies` or `iff`. */
+    /**
+     * The whole side that needs a value: the left side of an accepted
+     * `implies`, or the compound side of an accepted `iff`.
+     */
     expressionId: string
     /**
-     * Every variable in the left side, once each, in reading order. It does
+     * Every variable in that side, once each, in reading order. It does
      * not say that each of them needs a value.
      */
     variableIds: string[]
-    /** The value the left side as a whole needs for the premise to hold. */
+    /** The value that side as a whole needs for the premise to hold. */
     neededValue: boolean
 }
 
@@ -461,27 +467,29 @@ export type TCoreAcceptanceConflict =
     | {
           /**
            * The premise's accepted `implies` or `iff` would infer a value
-           * for its consequent's variable that disagrees with the value the
-           * variable was assigned. The assigned value stands.
+           * for a variable that disagrees with the value the variable was
+           * assigned. The assigned value stands. When an `iff` could write
+           * into either side and both were assigned and disagree, the entry
+           * is about the right side.
            */
           kind: "assignmentContradicted"
           premiseId: string
           /** The premise's root `implies` or `iff`. */
           expressionId: string
-          /** The consequent's variable. */
+          /** The variable the step would have written. */
           variableId: string
           /** The value the variable was assigned. */
           assignedValue: boolean
           /** Who assigned it. Only `"reader"` is a value someone gave. */
           assignedBy: TCoreAssignedBy
           /**
-           * What the step would have written into the variable, after a
-           * negated consequent's flip. {@link CONTESTED} when an `iff` has a
-           * contested left side.
+           * The value the step would have given the variable, after a negated
+           * side's flip. Always the opposite of `assignedValue`: when the
+           * other side is contested, this is the half that disagrees.
            */
-          inferredValue: TCoreQuadrivalentValue
+          inferredValue: boolean
           /**
-           * The left side's variables whose values the step consumed, as on
+           * The other side's variables whose values the step consumed, as on
            * `TCoreDerivationStep`.
            */
           fromVariableIds: string[]
@@ -491,7 +499,7 @@ export type TCoreAcceptanceConflict =
            * The accepted premise evaluates `false` under the reader's values,
            * and no `assignmentContradicted` entry explains it — typically a
            * premise that does not infer, such as an accepted `and` or `or`,
-           * a conditional whose consequent `D-8` reports, or one that
+           * a conditional `D-8` reports, or one that
            * concludes a variable bound to a premise the values make false.
            */
           kind: "acceptedPremiseFalse"
@@ -502,9 +510,10 @@ export type TCoreAcceptanceConflict =
     | {
           /**
            * The premise's accepted `implies` or `iff` infers nothing, because
-           * its right side is not a variable or a negated variable (grammar
-           * rule `D-8`). Reported when the premise is not `false`; never for
-           * a derivation premise.
+           * it has no side it may write into (grammar rule `D-8`): the right
+           * side of the `implies`, or both sides of the `iff`, are something
+           * other than a variable or a negated variable. Reported when the
+           * premise is not `false`; never for a derivation premise.
            */
           kind: "acceptedPremiseInert"
           premiseId: string
@@ -516,7 +525,11 @@ export type TCoreAcceptanceConflict =
 export interface TCoreValueAttribution {
     /** `true` iff the reader supplied `true` or `false`. An explicit unknown is a decision, not an assertion. */
     assertedByReader: boolean
-    /** `true` iff the value still holds once the reader's own assertion is withheld and closure is recomputed. */
+    /**
+     * `true` iff the value still holds once the reader's own assertion is
+     * withheld, on every variable bound to the same claim, and closure is
+     * recomputed.
+     */
     reachedWithoutAssertion: boolean
 }
 
@@ -534,10 +547,23 @@ export interface TCoreDerivationStep {
     /** The premise that operator lives in. */
     premiseId: string
     /**
-     * Variable IDs whose values the step consumed. One immediate step is
-     * recorded per value; walk these transitively to reconstruct a chain.
+     * Variable IDs whose values the step consumed, never the variable it gives
+     * a value to. One immediate step is recorded per value; walk these
+     * transitively to reconstruct a chain. Following `derivedBy` never goes in
+     * a circle. A contested variable's two halves come from separate places,
+     * so a walk that continues through `contestedBy` can revisit a variable:
+     * keep a set of the ones already visited.
      */
     fromVariableIds: string[]
+}
+
+/** One accepted step behind a contested value, and what it gave. */
+export interface TCoreContestingStep extends TCoreDerivationStep {
+    /**
+     * The value the step gave this variable, after the flip for a negated
+     * side: `true`, `false`, or {@link CONTESTED} when it gave both.
+     */
+    inferredValue: boolean | TCoreContestedValue
 }
 
 export interface TCoreVariableProvenance {
@@ -550,17 +576,22 @@ export interface TCoreVariableProvenance {
      * still unresolved.
      */
     origin: TCoreValueOrigin
-    /** The immediate producing step; present iff `origin === "derived"`. */
+    /**
+     * The step that gave the value first, so never one that only hands the
+     * value back; present iff `origin === "derived"`.
+     */
     derivedBy?: TCoreDerivationStep
     /**
      * Every accepted step that contributed a truth component to a contested
-     * value, in a stable order; present iff `origin === "contested"`. Only a
-     * variable the reader left unknown can be contested, so both components
-     * come from steps, except that a variable bound to a premise of the same
-     * argument may take one from its premise. `derivedBy` is absent for a contested value:
-     * naming one producing step is a lie once two steps disagree.
+     * value, once each and in a stable order, with what it gave. A step that
+     * only hands a component back is left out. Present iff
+     * `origin === "contested"`. Only a variable the reader left unknown can be
+     * contested, so both components come from steps, except that a variable
+     * bound to a premise of the same argument may take one from its premise.
+     * `derivedBy` is absent for a contested value: naming one producing step
+     * is a lie once two steps disagree.
      */
-    contestedBy?: TCoreDerivationStep[]
+    contestedBy?: TCoreContestingStep[]
 }
 
 /** Options for `propagateOperatorConstraints`. */

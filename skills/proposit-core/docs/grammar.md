@@ -37,40 +37,40 @@ console.log(engine.validate("presentable").length) // 0
 
 Rule codes are stable: store and match on them freely. `E-2` is not used.
 
-| Code          | Rule                                                                                                                                                |
-| ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `S-1`         | References resolve (parent, premise, argument id and version)                                                                                       |
-| `S-2`         | Expression and operator types are valid                                                                                                             |
-| `S-3`         | Every variable has exactly one kind of reference: a claim, a premise, or an expression                                                              |
-| `S-4`         | No cycles                                                                                                                                           |
-| `S-5`         | `implies` and `iff` only at a premise's root                                                                                                        |
-| `S-6`–`S-7`   | Premise type and claim type stay consistent and unchanged                                                                                           |
-| `S-8`         | `implies` and `iff` take exactly two children                                                                                                       |
-| `S-9`–`S-11`  | Sibling positions, entity ids and variable symbols are unique                                                                                       |
-| `S-12`–`S-13` | `not` and `formula` take exactly one child                                                                                                          |
-| `S-14`        | A derivation premise's root is a variable, `implies` or `iff`                                                                                       |
-| `S-15`        | A response is well formed: it does not answer itself, and only a response holds expression-bound variables, each bound into the argument it answers |
-| `E-1`         | `and`, `or`, `xor` have at least two children                                                                                                       |
-| `E-3`         | Every variable binding resolves                                                                                                                     |
-| `E-4`         | No assignment for an axiom-bound variable                                                                                                           |
-| `E-5`         | A derivation premise contains its derived claim's variable                                                                                          |
-| `E-6`         | A claim has at most one derivation premise                                                                                                          |
-| `E-7`         | A standard argument with premises has a conclusion (a response is exempt)                                                                           |
-| `E-8`         | A response has no conclusion                                                                                                                        |
-| `E-9`         | In a response, no two variables bind the same expression in the same aspect                                                                         |
-| `E-10`        | In a response, every expression binding names the version in `respondsTo`                                                                           |
-| `D-1`         | A derivation premise is naked-Q (just the derived claim's variable) or `antecedent → Q`                                                             |
-| `D-2`         | A single support is written `S → Q`                                                                                                                 |
-| `D-3`         | An antecedent does not mix citations and axioms                                                                                                     |
-| `D-4`–`D-5`   | Axiom- and citation-bound variables appear only in a derivation premise's antecedent                                                                |
-| `D-6`         | A derivation premise is not the conclusion                                                                                                          |
-| `D-8`         | The right side of an `implies` or `iff` is a variable or a negated variable, so the premise can infer (derivation premises are left to `D-1`)       |
-| `P-1`         | A `formula` sits between an operator and a non-`not` operator child                                                                                 |
-| `P-2`         | No `not(not(x))`                                                                                                                                    |
-| `P-3`         | A `formula` wraps an operator                                                                                                                       |
-| `P-4`         | No single-child `and`, `or`, `xor`                                                                                                                  |
-| `P-5`         | No same operator nested through a `formula` (flatten it instead)                                                                                    |
-| `P-6`         | Only claim-bound variable expressions carry the enthymeme mark                                                                                      |
+| Code          | Rule                                                                                                                                                                    |
+| ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `S-1`         | References resolve (parent, premise, argument id and version)                                                                                                           |
+| `S-2`         | Expression and operator types are valid                                                                                                                                 |
+| `S-3`         | Every variable has exactly one kind of reference: a claim, a premise, or an expression                                                                                  |
+| `S-4`         | No cycles                                                                                                                                                               |
+| `S-5`         | `implies` and `iff` only at a premise's root                                                                                                                            |
+| `S-6`–`S-7`   | Premise type and claim type stay consistent and unchanged                                                                                                               |
+| `S-8`         | `implies` and `iff` take exactly two children                                                                                                                           |
+| `S-9`–`S-11`  | Sibling positions, entity ids and variable symbols are unique                                                                                                           |
+| `S-12`–`S-13` | `not` and `formula` take exactly one child                                                                                                                              |
+| `S-14`        | A derivation premise's root is a variable, `implies` or `iff`                                                                                                           |
+| `S-15`        | A response is well formed: it does not answer itself, and only a response holds expression-bound variables, each bound into the argument it answers                     |
+| `E-1`         | `and`, `or`, `xor` have at least two children                                                                                                                           |
+| `E-3`         | Every variable binding resolves                                                                                                                                         |
+| `E-4`         | No assignment for an axiom-bound variable                                                                                                                               |
+| `E-5`         | A derivation premise contains its derived claim's variable                                                                                                              |
+| `E-6`         | A claim has at most one derivation premise                                                                                                                              |
+| `E-7`         | A standard argument with premises has a conclusion (a response is exempt)                                                                                               |
+| `E-8`         | A response has no conclusion                                                                                                                                            |
+| `E-9`         | In a response, no two variables bind the same expression in the same aspect                                                                                             |
+| `E-10`        | In a response, every expression binding names the version in `respondsTo`                                                                                               |
+| `D-1`         | A derivation premise is naked-Q (just the derived claim's variable) or `antecedent → Q`                                                                                 |
+| `D-2`         | A single support is written `S → Q`                                                                                                                                     |
+| `D-3`         | An antecedent does not mix citations and axioms                                                                                                                         |
+| `D-4`–`D-5`   | Axiom- and citation-bound variables appear only in a derivation premise's antecedent                                                                                    |
+| `D-6`         | A derivation premise is not the conclusion                                                                                                                              |
+| `D-8`         | The right side of an `implies`, or at least one side of an `iff`, is a variable or a negated variable, so the premise can infer (derivation premises are left to `D-1`) |
+| `P-1`         | A `formula` sits between an operator and a non-`not` operator child                                                                                                     |
+| `P-2`         | No `not(not(x))`                                                                                                                                                        |
+| `P-3`         | A `formula` wraps an operator                                                                                                                                           |
+| `P-4`         | No single-child `and`, `or`, `xor`                                                                                                                                      |
+| `P-5`         | No same operator nested through a `formula` (flatten it instead)                                                                                                        |
+| `P-6`         | Only claim-bound variable expressions carry the enthymeme mark                                                                                                          |
 
 The full inventory, with examples, is in the repository's `docs/Proposit_Grammar.md`.
 

@@ -227,6 +227,7 @@ Interface lib.TCoreArgumentEvaluationOptions
 Interface lib.TCoreArgumentEvaluationResult
 Interface lib.TCoreChangeset
 Interface lib.TCoreChecksumConfig
+Interface lib.TCoreContestingStep
 Interface lib.TCoreCounterexample
 Interface lib.TCoreDerivationStep
 Interface lib.TCoreDiffOptions
@@ -5240,6 +5241,10 @@ Property lib.TCoreChecksumConfig.originLinkFields
 Property lib.TCoreChecksumConfig.premiseFields
 Property lib.TCoreChecksumConfig.roleFields
 Property lib.TCoreChecksumConfig.variableFields
+Property lib.TCoreContestingStep.expressionId
+Property lib.TCoreContestingStep.fromVariableIds
+Property lib.TCoreContestingStep.inferredValue
+Property lib.TCoreContestingStep.premiseId
 Property lib.TCoreCounterexample.assignment
 Property lib.TCoreCounterexample.result
 Property lib.TCoreDerivationStep.expressionId

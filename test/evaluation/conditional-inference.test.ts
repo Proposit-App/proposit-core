@@ -1,6 +1,7 @@
 // Accepting a step says the reader agrees the relationship it states is
-// correct; it asserts no value. Only an accepted `implies` or `iff` is used to
-// infer, only left to right, and only into a variable the reader left unknown.
+// correct; it asserts no value. Only an accepted `implies` (left to right) or
+// `iff` (into either side) is used to infer, and only into a variable the
+// reader left unknown.
 // When the reader's own values conflict with a premise they accepted, the
 // result lists the conflict in `acceptanceConflicts` instead of changing the
 // reader's value.
@@ -566,31 +567,20 @@ describe("the case table", () => {
         expect(d8Violations(built)).toEqual([])
     })
 
-    it("a biconditional does not carry its right side back; the unresolved left side is listed", () => {
+    it("a biconditional carries its right side's value to the left", () => {
         const built = buildArgument({
             conclusion: v("A"),
             premises: [iff(v("A"), v("B"))],
         })
         const result = evaluate(built, { B: true })
         expect(outcome(built, result)).toEqual({
-            conclusionTrue: null,
+            conclusionTrue: true,
             assertedByReader: false,
-            reachedWithoutAssertion: false,
+            reachedWithoutAssertion: true,
             contested: [],
         })
         expect(result.acceptanceConflicts).toEqual([])
-        expect(result.unresolvedAcceptances).toEqual([
-            {
-                premiseId: built.premiseIds[0],
-                expressionId: childOf(
-                    built,
-                    built.premiseIds[0],
-                    built.rootIds[0]
-                ),
-                variableIds: [built.variableId("A")],
-                neededValue: true,
-            },
-        ])
+        expect(result.unresolvedAcceptances).toEqual([])
         expect(d8Violations(built)).toEqual([])
     })
 
@@ -734,7 +724,7 @@ describe("an accepted step that is not a conditional derives nothing", () => {
     }
 })
 
-describe("inference runs left to right only", () => {
+describe("the directions inference runs in", () => {
     it("a false consequent derives nothing for the antecedent", () => {
         const built = buildArgument({
             conclusion: v("Z"),
@@ -745,13 +735,13 @@ describe("inference runs left to right only", () => {
     })
 
     for (const value of [true, false]) {
-        it(`a biconditional's right side set ${String(value)} derives nothing for its left`, () => {
+        it(`a biconditional gives its left side the right side's ${String(value)}`, () => {
             const built = buildArgument({
                 conclusion: v("Z"),
                 premises: [iff(v("A"), v("B"))],
             })
             const result = evaluate(built, { B: value })
-            expect(valueOf(built, result, "A")).toBeNull()
+            expect(valueOf(built, result, "A")).toBe(value)
         })
 
         it(`a biconditional gives its right side the left side's ${String(value)}`, () => {
@@ -1166,9 +1156,8 @@ describe("accepted premises that cannot be used to infer", () => {
         expect(inertKinds(build(implies), { B: false })).toEqual([
             "acceptedPremiseInert",
         ])
-        expect(inertKinds(build(iff), { B: true, C: true })).toEqual([
-            "acceptedPremiseInert",
-        ])
+        // A biconditional is inert only when neither side can receive a value.
+        expect(inertKinds(build(iff), { B: true, C: true })).toEqual([])
         expect(inertKinds(build(implies), { A: true, B: false })).toEqual([
             "acceptedPremiseFalse",
         ])
