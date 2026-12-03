@@ -2799,7 +2799,15 @@ export class ArgumentEngine<
                 livePremises: new Map(this.premises),
                 observed: this.captureObservableState(),
             }
-            this.rollbackInternal(snapshot)
+            // A snapshot can fail to load partway, after premises were
+            // detached and the variable store emptied, so any error from the
+            // restore is undone the same way as a failed check.
+            try {
+                this.rollbackInternal(snapshot)
+            } catch (error) {
+                this.rollbackInternal(preRollbackSnap, restore)
+                throw error
+            }
             const validation = this.validateInvariants()
             if (!validation.ok) {
                 this.rollbackInternal(preRollbackSnap, restore)

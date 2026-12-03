@@ -383,6 +383,37 @@ describe("ArgumentEngine rollback keeps premise objects", () => {
         expect(engine.getExpressionPremiseId("x1")).toBe("p1")
     })
 
+    it("a rollback whose snapshot fails to load leaves the engine as it was", () => {
+        const { engine } = permissiveEngine()
+        engine.addVariable(makeVar("v1", "P"))
+        engine.addVariable(makeVar("v2", "Q"))
+        engine.createPremiseWithId("p1")
+        const snap = engine.snapshot()
+        const { result: held } = engine.createPremiseWithId("p2")
+        held.addExpression(makeVarExpr("y1", "v1", { premiseId: "p2" }))
+        const before = engine.snapshot()
+        const calls = countCalls(engine)
+        // Two variables with one symbol: the variable store refuses the
+        // second partway through loading.
+        const q = snap.variables.variables.find((v) => v.id === "v2")!
+        const bad = {
+            ...snap,
+            variables: {
+                ...snap.variables,
+                variables: [{ ...q, id: "v9" }, ...snap.variables.variables],
+            },
+        }
+
+        expect(() => engine.rollback(bad)).toThrow()
+
+        expect(engine.snapshot()).toEqual(before)
+        expect(engine.getPremise("p2")).toBe(held)
+        expect(held.detached).toBe(false)
+        expect(engine.validateInvariants().ok).toBe(true)
+        expect(calls.calls).toBe(0)
+        expect(() => held.setExtras({})).not.toThrow()
+    })
+
     it("rollback notifies once, after the engine is restored", () => {
         const { engine, lib } = permissiveEngine()
         engine.addVariable(makeVar("v1", "P"))

@@ -573,9 +573,8 @@ describe("PremiseEngine — resetting in place from a snapshot", () => {
         const other = pe.snapshot()
 
         const variables = VariableManager.fromSnapshot(eng.snapshot().variables)
-        const index = new Map<string, string>([["stale", "p1"]])
+        const index = new Map<string, string>()
         const reset = PremiseEngine.fromSnapshot(other, ARG, variables)
-        index.delete("stale")
         const otherChecksum = reset.combinedChecksum()
         reset.resetFromSnapshot(target, ARG, variables, index)
 

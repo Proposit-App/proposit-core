@@ -36,3 +36,7 @@
   returns the same object as before. When a failed edit had already
   notified subscribers, they are notified again once it is undone, so they
   see the change taken back.
+- **A `rollback` to a snapshot that fails to load leaves the engine as it
+  was.** If loading the snapshot throws partway, for example because two of
+  its variables share a symbol, the engine is put back as it was before the
+  call, notifies no one, and the error is rethrown.

@@ -45,7 +45,11 @@
   `reactiveDirty`, `deliveries`, `notificationOwed`) and the restore puts it
   back, notifying only when a delivery happened during the edit. `rollback`
   now runs inside `holdNotifications`, so a rejected rollback notifies no
-  one and a successful one notifies once. On a premise, `onMutate` calls go
+  one and a successful one notifies once. `rollback` also undoes its restore
+  when the restore itself throws (a snapshot that fails to load partway), not
+  only when the final check fails. Each undo applies the notification rule on
+  its own, so a nested failure that had notified, inside an outer edit that is
+  undone too, notifies once per undo. On a premise, `onMutate` calls go
   through a private `announceMutation()` that counts them; a failed premise
   edit that had announced a change announces again after restoring.
 
