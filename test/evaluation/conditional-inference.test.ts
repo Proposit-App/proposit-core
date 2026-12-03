@@ -1721,6 +1721,274 @@ describe("a variable bound to a rejected premise", () => {
     })
 })
 
+// Whether the premises contradict each other is asked without the rejected
+// premise, so a variable bound to it can be true or false there, like an
+// ordinary claim.
+describe("the contradiction check and a variable bound to a rejected premise", () => {
+    /** `p0` is rejected and `V` is bound to it; the rest is accepted. */
+    const check = (
+        input: {
+            rejected?: TNode
+            premises: TNode[]
+            bound?: { name: string; premise: number }[]
+            /** Index in `premises`, counting the rejected one as 0. */
+            conclusion?: number
+        },
+        reader: TReader = { A: true }
+    ) => {
+        const built = buildArgument({
+            conclusion: v("B"),
+            premises: [
+                input.rejected ?? and(v("X"), v("Y")),
+                ...input.premises,
+            ],
+            premiseBoundVariables: [
+                { name: "V", premise: 0 },
+                ...(input.bound ?? []),
+            ],
+        })
+        if (input.conclusion !== undefined) {
+            built.engine.setConclusionPremise(
+                built.premiseIds[input.conclusion]
+            )
+        }
+        const result = evaluate(built, reader, {
+            ...acceptEverything(built),
+            ...wholePremise(built, [built.premiseIds[0]], "rejected"),
+        })
+        expect(result.ok).toBe(true)
+        return {
+            satisfiable: result.premiseSetSatisfiable,
+            b: result.assignment?.variables[built.variableId("B")] ?? null,
+        }
+    }
+    const conditional = implies(v("A"), v("B"))
+
+    it("does not read the rejected premise through the variable", () => {
+        expect(check({ premises: [v("V"), not(v("X")), conditional] })).toEqual(
+            { satisfiable: true, b: true }
+        )
+    })
+
+    it("still finds the variable and its negation contradictory", () => {
+        expect(check({ premises: [v("V"), not(v("V")), conditional] })).toEqual(
+            { satisfiable: false, b: null }
+        )
+    })
+
+    it("does not read it through a variable bound to a premise naming it", () => {
+        // `W` stands for `V ∨ D`, so `W` and `¬D` need `V`, and `¬X` must not
+        // rule that out.
+        const bound = [{ name: "W", premise: 1 }]
+        const premises = [or(v("V"), v("D")), v("W"), not(v("D"))]
+        expect(
+            check({ premises: [...premises, not(v("X")), conditional], bound })
+        ).toEqual({ satisfiable: true, b: true })
+        expect(
+            check({ premises: [...premises, not(v("V")), conditional], bound })
+        ).toEqual({ satisfiable: false, b: null })
+    })
+
+    it("tests together two premises that share only the variable", () => {
+        expect(
+            check({
+                premises: [
+                    and(v("V"), v("C")),
+                    and(not(v("V")), v("D")),
+                    conditional,
+                ],
+            })
+        ).toEqual({ satisfiable: false, b: null })
+    })
+
+    it("tests together two premises that share it only through another bound variable", () => {
+        // `W` stands for the conclusion `V ∧ D`, which is not itself tested.
+        const couple = (second: TNode) =>
+            check({
+                premises: [
+                    and(v("V"), v("D")),
+                    and(v("W"), v("C")),
+                    and(second, v("E")),
+                ],
+                bound: [{ name: "W", premise: 1 }],
+                conclusion: 1,
+            }).satisfiable
+        expect(couple(not(v("V")))).toBe(false)
+        expect(couple(v("V"))).toBe(true)
+    })
+
+    it("holds the variable true when the caller pins it", () => {
+        const built = buildArgument({
+            conclusion: v("B"),
+            premises: [and(v("X"), v("Y")), not(v("V"))],
+            premiseBoundVariables: [{ name: "V", premise: 0 }],
+        })
+        const decisions = wholePremise(built, [built.premiseIds[0]], "rejected")
+        const satisfiable = (pinned: string[]) =>
+            evaluate(built, {}, decisions, {
+                forcedTrueVariableIds: new Set(pinned),
+            }).premiseSetSatisfiable
+        expect(satisfiable([])).toBe(true)
+        expect(satisfiable([built.variableId("V")])).toBe(false)
+    })
+
+    it("does not count the rejected premise's variables toward the search limit", () => {
+        const many = Array.from({ length: 20 }, (_, i) => v(`X${i}`))
+        expect(
+            check({ rejected: and(...many), premises: [v("V"), conditional] })
+        ).toEqual({ satisfiable: true, b: true })
+    })
+})
+
+// The conclusion premise is never struck, but while the reader rejects its
+// root step a variable bound to it cannot be used to prove anything either.
+describe("a variable bound to a rejected conclusion", () => {
+    /** The conclusion is `tree` and `V` is bound to it. */
+    const build = (tree: TNode, ...premises: TNode[]) => {
+        const built = buildArgument({
+            conclusion: v("Z"),
+            premises: [tree, ...premises],
+            premiseBoundVariables: [{ name: "V", premise: 0 }],
+        })
+        built.engine.setConclusionPremise(built.premiseIds[0])
+        return built
+    }
+    const valueOf = (
+        built: TBuiltArgument,
+        result: TCoreArgumentEvaluationResult,
+        name: string
+    ) => result.assignment?.variables[built.variableId(name)] ?? null
+    const rejectRoot = (built: TBuiltArgument): TDecisions => ({
+        ...acceptEverything(built),
+        [built.rootIds[0]]: "rejected",
+    })
+
+    it("takes nothing from it, and the conclusion is reported as before", () => {
+        const built = build(implies(v("X"), v("Y")), implies(v("V"), v("B")))
+        const reader = { X: true, Y: true }
+        const rejected = evaluate(built, reader, rejectRoot(built))
+        expect(valueOf(built, rejected, "V")).toBeNull()
+        expect(valueOf(built, rejected, "B")).toBeNull()
+        expect(rejected.conclusionInferenceRejected).toBe(true)
+        expect(rejected.struckPremiseIds).toEqual([])
+        expect(rejected.conclusionTrue).toBe(true)
+
+        const accepted = evaluate(built, reader)
+        expect(valueOf(built, accepted, "B")).toBe(true)
+        expect(rejected.conclusion).toEqual(accepted.conclusion)
+        expect(rejected.conclusionAttribution).toEqual(
+            accepted.conclusionAttribution
+        )
+    })
+
+    it("still takes what an accepted step concludes for it", () => {
+        const built = build(
+            implies(v("X"), v("Y")),
+            implies(v("A"), v("V")),
+            implies(v("V"), v("B"))
+        )
+        const result = evaluate(
+            built,
+            { A: true, X: true, Y: false },
+            rejectRoot(built)
+        )
+        expect(valueOf(built, result, "B")).toBe(true)
+        expect(result.conclusionTrue).toBe(false)
+        expect(result.contestedVariableIds).toEqual([])
+    })
+
+    it("takes nothing from it in an attribution rerun", () => {
+        const built = build(implies(v("X"), v("Y")), implies(v("V"), v("B")))
+        const reader = { X: true, Y: true, B: true }
+        const reached = (decisions?: TDecisions) =>
+            evaluate(built, reader, decisions).claimAttribution?.[
+                built.variableId("B")
+            ].reachedWithoutAssertion
+        expect(reached()).toBe(true)
+        expect(reached(rejectRoot(built))).toBe(false)
+    })
+
+    it("is free in the contradiction check", () => {
+        const built = build(
+            and(v("X"), v("Y")),
+            v("V"),
+            not(v("X")),
+            implies(v("A"), v("B"))
+        )
+        const rejected = evaluate(built, { A: true }, rejectRoot(built))
+        expect(rejected.premiseSetSatisfiable).toBe(true)
+        expect(valueOf(built, rejected, "B")).toBe(true)
+        // Not rejected, `V` is `X ∧ Y`, which `¬X` contradicts.
+        expect(evaluate(built, { A: true }).premiseSetSatisfiable).toBe(false)
+    })
+
+    it("can change the conclusion's own value when that lifts a contradiction", () => {
+        const built = build(
+            and(v("X"), v("Y")),
+            v("V"),
+            not(v("X")),
+            implies(v("A"), v("Y"))
+        )
+        const reader = { A: true, X: true }
+        expect(evaluate(built, reader).conclusionTrue).toBeNull()
+        const rejected = evaluate(built, reader, rejectRoot(built))
+        expect(rejected.conclusionTrue).toBe(true)
+        expect(rejected.conclusionInferenceRejected).toBe(true)
+    })
+
+    it("still reads a conclusion with only a nested step rejected", () => {
+        const built = build(
+            implies(and(v("X"), v("C")), v("Y")),
+            implies(v("V"), v("B"))
+        )
+        const nested = childOf(built, built.premiseIds[0], built.rootIds[0])
+        const result = evaluate(
+            built,
+            { X: true, C: true, Y: true },
+            { ...acceptEverything(built), [nested]: "rejected" }
+        )
+        expect(result.conclusionInferenceRejected).toBeUndefined()
+        expect(valueOf(built, result, "B")).toBe(true)
+    })
+
+    it("still reads a derivation premise with a step rejected", () => {
+        const built = buildArgument({
+            conclusion: v("Z"),
+            derivations: [{ derivedClaim: "Q", tree: implies(v("S"), v("Q")) }],
+            claimTypes: { S: "citation" },
+        })
+        const { id: argumentId, version: argumentVersion } =
+            built.engine.getArgument()
+        built.engine.bindVariableToPremise({
+            id: "var-V",
+            argumentId,
+            argumentVersion,
+            symbol: "V",
+            boundPremiseId: built.premiseIds[0],
+            boundArgumentId: argumentId,
+            boundArgumentVersion: argumentVersion,
+        })
+        const { result: premise } = built.engine.createPremise()
+        premise.addExpression({
+            id: "names-V",
+            argumentId,
+            argumentVersion,
+            premiseId: premise.getId(),
+            parentId: null,
+            position: 0,
+            type: "variable",
+            variableId: "var-V",
+        })
+        const result = evaluate(
+            built,
+            { S: true, Q: true },
+            { [built.rootIds[0]]: "rejected" }
+        )
+        expect(result.struckPremiseIds).toEqual([])
+        expect(result.assignment?.variables["var-V"]).toBe(true)
+    })
+})
+
 describe("the closure gives one answer whatever the order", () => {
     /** Everything a result says, keyed by claim name and premise position. */
     function namedSummary(

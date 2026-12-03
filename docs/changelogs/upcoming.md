@@ -34,6 +34,17 @@
   When a contradictory premise set suppresses inference, it runs the closure
   with no operator decisions instead of excluding every premise, so variables
   bound to premises that are not struck keep their values.
+- `evaluateArgument` also passes the new `unreadPremiseIds`: the struck
+  premises, plus the conclusion premise when its root operator is rejected. A
+  variable bound to one of them takes nothing from it. Unlike
+  `excludedPremiseIds`, it leaves the premise's own accepted steps alone.
+- The satisfiability search (`isPremiseSetSatisfiable`,
+  `findSatisfyingAssignment`): a variable bound to a premise of the same
+  argument that is listed in `freeVariableIds` is now a column, read from the
+  row instead of from its premise, and its premise's variables are not pulled
+  into the group. `evaluateArgument` lists the variables bound to a rejected
+  premise. `createPremiseBoundResolver` takes the free ids as an optional third
+  argument.
 - `evaluateArgument` evaluates premises, and the attribution counterfactual,
   with the closure's values rather than `createPremiseBoundResolver`, which is
   now used only by the satisfiability search. `assignment.variables` on the
@@ -70,6 +81,7 @@
 - `TCoreArgumentEvaluationOptions.defaultVariableIds`, filled by
   `evaluateWithDefaults` and read only for `assignedBy` (`TCoreAssignedBy`) on
   `assignmentContradicted`.
+- `TCorePropagationOptions.unreadPremiseIds`.
 - `getInternallyBoundPremiseId` (internal, `premise-resolver.ts`): the one test
   for a variable bound to a premise of the same argument.
 - Grammar rule `D-8` (`validateD8` in

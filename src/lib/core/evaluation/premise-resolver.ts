@@ -32,12 +32,16 @@ export function getInternallyBoundPremiseId(
  * inference has run, a premise-bound variable's value is in the closure's
  * result, which includes what accepted steps concluded for it.
  *
+ * A premise-bound variable in `freeVariableIds` is read from the assignment
+ * instead, so its premise has no part in the result.
+ *
  * Results are cached per variable for the resolver's lifetime, so one resolver
  * belongs to one assignment — a counterfactual re-close needs its own.
  */
 export function createPremiseBoundResolver(
     ctx: TArgumentEvaluationContext,
-    assignment: TCoreResolvedAssignment
+    assignment: TCoreResolvedAssignment,
+    freeVariableIds?: ReadonlySet<string>
 ): (variableId: string) => TCoreQuadrivalentValue {
     const cache = new Map<string, TCoreQuadrivalentValue>()
     const resolver = (variableId: string): TCoreQuadrivalentValue => {
@@ -45,7 +49,10 @@ export function createPremiseBoundResolver(
             return cache.get(variableId)!
         }
         const boundPremiseId = getInternallyBoundPremiseId(ctx, variableId)
-        if (boundPremiseId === undefined) {
+        if (
+            boundPremiseId === undefined ||
+            freeVariableIds?.has(variableId) === true
+        ) {
             return assignment.variables[variableId] ?? null
         }
         const boundPremise = ctx.getPremise(boundPremiseId)

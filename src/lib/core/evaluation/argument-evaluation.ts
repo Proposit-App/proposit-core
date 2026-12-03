@@ -96,7 +96,8 @@ export interface TEvaluablePremise {
      *
      * **The result must depend only on the variables this premise reaches** —
      * those named by `getExpressions()`, plus, transitively, those reached by
-     * the premise behind any internally premise-bound variable among them.
+     * the premise behind any internally premise-bound variable among them,
+     * unless the satisfiability search gives that variable a value itself.
      * Reading a variable outside that set is outside the contract even though
      * the whole assignment is in scope, and the type cannot express the
      * restriction.
@@ -491,9 +492,9 @@ export function evaluateArgument(
     const struckIds = new Set(struckPremiseIds)
 
     // A rejection of the conclusion premise's root step withholds the final
-    // inference. It is reported here and nowhere else: the conclusion premise
-    // is not struck and every aggregate keeps its value, because an operator
-    // decision is never a truth value. A rejection of a nested operator in the
+    // inference. The conclusion premise is not struck and is evaluated as
+    // usual, because an operator decision is never a truth value; only a
+    // variable bound to it is affected, below. A rejection of a nested operator in the
     // conclusion premise stays ignored. Formula (parenthesis) nodes at the
     // root are looked through, so the step is the first expression below them.
     const conclusionExpressions = conclusion.getExpressions()
@@ -511,6 +512,12 @@ export function evaluateArgument(
         conclusionRootId !== undefined &&
         assignment.operatorAssignments[conclusionRootId] === "rejected"
 
+    // A variable bound to a rejected premise takes nothing from it, so the
+    // premise cannot help prove anything through the variable. That covers the
+    // struck premises and a conclusion whose root step is rejected.
+    const unreadPremiseIds = new Set(struckIds)
+    if (conclusionInferenceRejected) unreadPremiseIds.add(conclusion.getId())
+
     try {
         const premiseSetSatisfiable =
             options?.premiseSetSatisfiable !== undefined
@@ -520,7 +527,21 @@ export function evaluateArgument(
                           ...supportingPremises,
                           ...constraintPremises,
                       ].filter((pm) => !struckIds.has(pm.getId())),
-                      freeVariableIds: referencedVariableIds,
+                      // A variable bound to a rejected premise can be true or
+                      // false here, like an ordinary claim.
+                      freeVariableIds: [
+                          ...referencedVariableIds,
+                          ...allVariableIds.filter((vid) => {
+                              const premiseId = getInternallyBoundPremiseId(
+                                  ctx,
+                                  vid
+                              )
+                              return (
+                                  premiseId !== undefined &&
+                                  unreadPremiseIds.has(premiseId)
+                              )
+                          }),
+                      ],
                       // Deliberately not `forcedTrueVariableIds`. That set
                       // also decides what counts as a reader's assertion, and
                       // a citation belongs in this question but not that one.
@@ -538,10 +559,14 @@ export function evaluateArgument(
             derivationSuppressed
                 ? { variables: assignment.variables, operatorAssignments: {} }
                 : assignment
+        const closureOptions = {
+            excludedPremiseIds: struckIds,
+            unreadPremiseIds,
+        }
         const propagation = closeUnderAcceptedOperators(
             ctx,
             closureAssignment,
-            { excludedPremiseIds: struckIds }
+            closureOptions
         )
         const propagatedAssignment: TCoreResolvedAssignment = {
             variables: propagation.variables,
@@ -722,7 +747,7 @@ export function evaluateArgument(
                 return reduced
             }
             return closeUnderAcceptedOperators(ctx, closureAssignment, {
-                excludedPremiseIds: struckIds,
+                ...closureOptions,
                 withheldVariableIds,
             }).variables
         }

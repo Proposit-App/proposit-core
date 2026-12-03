@@ -253,8 +253,8 @@ export interface TCoreArgumentEvaluationResult {
      * and still present in `supportingPremises` / `constraintPremises`, so a
      * consumer can render them crossed out — they are simply excluded from the
      * aggregates, from constraint propagation, and from the satisfiability
-     * search. A variable bound to a struck premise takes no value from it,
-     * except in the satisfiability search.
+     * search. A variable bound to a struck premise takes no value from it, and
+     * the satisfiability search lets that variable be true or false.
      *
      * The conclusion premise and derivation premises are never struck.
      */
@@ -294,10 +294,12 @@ export interface TCoreArgumentEvaluationResult {
      * root operator: they withhold the final inference, so the conclusion is
      * not established for them.
      *
-     * Nothing else moves. The conclusion premise is not struck and stays out
-     * of `struckPremiseIds`, and `conclusionTrue`, `premisesHoldConclusionFalse` and
-     * `conclusionAttribution` keep their values — an operator decision is
-     * never a truth value. A rejection of a nested operator inside the
+     * The conclusion premise is not struck: it stays out of
+     * `struckPremiseIds` and is evaluated and reported as usual, because an
+     * operator decision is never a truth value. The rejection changes values
+     * in one way only: a variable bound to the conclusion premise takes
+     * nothing from it, as for a struck premise, and what is worked out from
+     * that variable changes with it. A rejection of a nested operator inside the
      * conclusion premise is ignored and sets nothing.
      */
     conclusionInferenceRejected?: true
@@ -572,6 +574,14 @@ export interface TCorePropagationOptions {
      * instead of excluding every premise.
      */
     excludedPremiseIds?: ReadonlySet<string>
+    /**
+     * Premise IDs that a variable bound to one of them takes no value from,
+     * while their own accepted steps still infer. `evaluateArgument` lists the
+     * conclusion premise here when the reader rejected its root operator.
+     * Premises in `excludedPremiseIds` are never read either and need not be
+     * repeated.
+     */
+    unreadPremiseIds?: ReadonlySet<string>
     /**
      * Variable IDs dropped from the seed before closure runs. Used by the
      * attribution counterfactual: withhold an assertion, then recompute from

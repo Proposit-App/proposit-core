@@ -40,35 +40,48 @@
       value, and an `A → V` that disagrees is listed in `acceptanceConflicts`
       as `acceptedPremiseFalse`. The premises themselves now read the same
       value for `V` as inference does, and a value you set on `V` itself is
-      ignored everywhere. See the last four rows of the table below.
+      ignored everywhere. See the rows of the table below that name `V`.
     - **A variable bound to a premise the reader rejected takes nothing from
       that premise.** It has only the value accepted conditionals conclude for
       it. Before, the premises still read the rejected premise's value through
       the variable, so a rejected premise could help prove the conclusion.
+      The same holds for a variable bound to the conclusion premise while the
+      conclusion's root operator is rejected.
+    - **The contradiction check (`premiseSetSatisfiable`) no longer reads a
+      rejected premise through a variable bound to it.** There the variable can
+      be true or false, like an ordinary claim. Before, a rejected premise
+      could make the others look contradictory, which stopped all inference.
+      If you call `isPremiseSetSatisfiable` or `findSatisfyingAssignment`
+      yourself, a variable bound to a premise of the same argument is now varied
+      like any other when you list it in `freeVariableIds`. Leave it out to have
+      it take its premise's value.
 
     Otherwise rejecting a step is unchanged: it strikes the whole premise, the
     conclusion premise and derivation premises are never struck, and struck
-    premises are not among those the contradiction check tests. That check
-    still reads a struck premise's value where another premise names a variable
-    bound to it.
+    premises are not among those the contradiction check tests. Rejecting the
+    conclusion's root operator still sets `conclusionInferenceRejected`, and the
+    conclusion is still evaluated. If a variable is bound to the conclusion
+    premise, the rejection can now change other results, `conclusionTrue`
+    included.
 
     Before and after, with every operator in each premise accepted, which is
     what accepting a whole premise does. If you accept only root operators,
     you will see fewer changes. Each result is `conclusionTrue` /
     `assertedByReader` / `reachedWithoutAssertion` / `contestedVariableIds`:
 
-    | Input                                                                          | Before                               | After                                                                       |
-    | ------------------------------------------------------------------------------ | ------------------------------------ | --------------------------------------------------------------------------- |
-    | conclusion `Q ∧ R` accepted, nothing set                                       | `true` / no / yes / none             | `null` / no / no / none                                                     |
-    | conclusion `B`, premise `A → B`, reader `A` true and `B` false                 | `"contested"` / yes / yes / `A`, `B` | `false` / yes / yes / none, and an `assignmentContradicted` entry for `B`   |
-    | conclusion `B`, premise `A → B` **rejected**, reader `A` and `B` true          | `true` / yes / no / none             | unchanged                                                                   |
-    | conclusion `C`, premise `(A ∧ B) → C`, nothing set                             | `true` / no / yes / none             | `null` / no / no / none                                                     |
-    | conclusion `A`, premise `A → B`, reader `B` false                              | `false` / no / no / none             | `null` / no / no / none, and an `unresolvedAcceptances` entry for `A`       |
-    | conclusion `B`, premise `(A ∧ C) → B`, reader `B` false                        | `"contested"` / yes / yes / `B`      | `false` / yes / no / none, and an `unresolvedAcceptances` entry for `A ∧ C` |
-    | conclusion `B`, premises `C` and `V → B`, `V` bound to `C`, reader `C` true    | `null` / no / no / none              | `true` / no / yes / none (`B` inferred from `V`)                            |
-    | as above plus premise `A → V`, reader `A` true and `C` unknown                 | `true` / no / yes / none             | unchanged                                                                   |
-    | as above, reader `A` true and `C` false                                        | `true` / no / yes / none             | `null` / no / no / none, and an `acceptedPremiseFalse` entry for `A → V`    |
-    | conclusion `V ∨ D`, `V` bound to `X → Y` **rejected**, reader `X` and `Y` true | `true` / no / yes / none             | `null` / no / no / none                                                     |
+    | Input                                                                                              | Before                               | After                                                                       |
+    | -------------------------------------------------------------------------------------------------- | ------------------------------------ | --------------------------------------------------------------------------- |
+    | conclusion `Q ∧ R` accepted, nothing set                                                           | `true` / no / yes / none             | `null` / no / no / none                                                     |
+    | conclusion `B`, premise `A → B`, reader `A` true and `B` false                                     | `"contested"` / yes / yes / `A`, `B` | `false` / yes / yes / none, and an `assignmentContradicted` entry for `B`   |
+    | conclusion `B`, premise `A → B` **rejected**, reader `A` and `B` true                              | `true` / yes / no / none             | unchanged                                                                   |
+    | conclusion `C`, premise `(A ∧ B) → C`, nothing set                                                 | `true` / no / yes / none             | `null` / no / no / none                                                     |
+    | conclusion `A`, premise `A → B`, reader `B` false                                                  | `false` / no / no / none             | `null` / no / no / none, and an `unresolvedAcceptances` entry for `A`       |
+    | conclusion `B`, premise `(A ∧ C) → B`, reader `B` false                                            | `"contested"` / yes / yes / `B`      | `false` / yes / no / none, and an `unresolvedAcceptances` entry for `A ∧ C` |
+    | conclusion `B`, premises `C` and `V → B`, `V` bound to `C`, reader `C` true                        | `null` / no / no / none              | `true` / no / yes / none (`B` inferred from `V`)                            |
+    | as above plus premise `A → V`, reader `A` true and `C` unknown                                     | `true` / no / yes / none             | unchanged                                                                   |
+    | as above, reader `A` true and `C` false                                                            | `true` / no / yes / none             | `null` / no / no / none, and an `acceptedPremiseFalse` entry for `A → V`    |
+    | conclusion `V ∨ D`, `V` bound to `X → Y` **rejected**, reader `X` and `Y` true                     | `true` / no / yes / none             | `null` / no / no / none                                                     |
+    | conclusion `B`, premises `V`, `¬X` and `A → B`, `V` bound to `X ∧ Y` **rejected**, reader `A` true | `null` / no / no / none              | `true` / no / yes / none                                                    |
 
     **If you store or show results:**
     - If you recompute stored decisions when they are viewed, readers will see
@@ -89,6 +102,10 @@
 
 ## Added
 
+- **`unreadPremiseIds` on `TCorePropagationOptions`.** Premises a variable bound
+  to them takes nothing from, while their own accepted steps still infer. If you
+  call `closeUnderAcceptedOperators` or `propagateOperatorConstraints` yourself,
+  list the conclusion premise here when the reader rejected its root operator.
 - **`acceptanceConflicts` on evaluation results.** Every successful result of
   `evaluate` and `evaluateArgument` carries this sorted list of
   `TCoreAcceptanceConflict` entries. It is always present, empty when there is

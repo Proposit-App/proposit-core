@@ -48,7 +48,9 @@ import { getInternallyBoundPremiseId } from "./premise-resolver.js"
  * A rejection is not a truth value either: it strikes the premise it lives
  * in, and the caller excludes that premise here via
  * `options.excludedPremiseIds`, so nothing inside it contributes, and a
- * variable bound to it takes nothing from it.
+ * variable bound to it takes nothing from it. A conclusion premise whose root
+ * is rejected is not struck, so the caller lists it in
+ * `options.unreadPremiseIds` instead, which stops only the second.
  *
  * **The reader's values always win.** Inference writes only into variables
  * the reader left unknown (absent, or an explicit `null`). A write into a
@@ -62,8 +64,8 @@ import { getInternallyBoundPremiseId } from "./premise-resolver.js"
  * result carries in `variables` like any other. When the set values alone
  * decide its premise, it takes that value and no step writes into it.
  * Otherwise its value joins its premise's current value with whatever accepted
- * steps write into it. When its premise is excluded, only what accepted steps
- * write counts. Nothing flows from it back into its premise's variables, and a
+ * steps write into it. When its premise is excluded or unread, only what
+ * accepted steps write counts. Nothing flows from it back into its premise's variables, and a
  * value seeded on it is ignored.
  *
  * The run is monotone and therefore order-independent: every trigger tests a
@@ -112,8 +114,8 @@ export function closeUnderAcceptedOperators(
     // indexed too, because the variables it names still need their values: the
     // caller evaluates and reports that premise.
     const exprById = new Map<string, TCorePropositionalExpression>()
-    // Premise id -> its root expression's id, for premises not excluded. A
-    // variable bound to an excluded premise therefore reads nothing from it.
+    // Premise id -> its root expression's id, for premises a variable bound to
+    // them may read. A variable bound to any other premise reads nothing.
     const rootIdOf = new Map<string, string>()
     // Expression id -> the premise it belongs to
     const premiseIdOf = new Map<string, string>()
@@ -124,9 +126,11 @@ export function closeUnderAcceptedOperators(
 
     for (const pm of ctx.listPremises()) {
         const excluded = excludedPremiseIds?.has(pm.getId()) === true
+        const unread =
+            excluded || options?.unreadPremiseIds?.has(pm.getId()) === true
         for (const expr of pm.getExpressions()) {
             exprById.set(expr.id, expr)
-            if (expr.parentId === null && !excluded) {
+            if (expr.parentId === null && !unread) {
                 rootIdOf.set(pm.getId(), expr.id)
             }
             premiseIdOf.set(expr.id, pm.getId())
@@ -217,7 +221,7 @@ export function closeUnderAcceptedOperators(
     }
 
     // Each named variable bound to a premise of this argument, with that
-    // premise's root (absent when the premise is empty or excluded). Its value
+    // premise's root (absent when the premise is empty or not read). Its value
     // comes from the premise and from inference, so a value seeded on the
     // variable itself is dropped.
     const boundRootIds = new Map<string, string | undefined>()

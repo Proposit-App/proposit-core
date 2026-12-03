@@ -5314,6 +5314,7 @@ Property lib.TCorePremiseSetDiff.added
 Property lib.TCorePremiseSetDiff.modified
 Property lib.TCorePremiseSetDiff.removed
 Property lib.TCorePropagationOptions.excludedPremiseIds
+Property lib.TCorePropagationOptions.unreadPremiseIds
 Property lib.TCorePropagationOptions.withheldVariableIds
 Property lib.TCorePropositionalExpression.type
 Property lib.TCoreResolvedAssignment.operatorAssignments
