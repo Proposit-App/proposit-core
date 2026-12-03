@@ -1,6 +1,7 @@
 import type { TCorePropositionalExpression } from "../../schemata/index.js"
 import {
     CONTESTED,
+    type TCoreContestingStep,
     type TCoreDerivationStep,
     type TCoreExpressionAssignment,
     type TCorePropagationOptions,
@@ -20,8 +21,41 @@ import {
     hasTrueComponent,
     joinKnowledge,
 } from "./belnap.js"
-import { resolveConsequentTarget } from "./consequent.js"
+import { inferThrough, listInferenceDirections } from "./consequent.js"
 import { getInternallyBoundPremiseId } from "./premise-resolver.js"
+
+/** One truth component (told true, or told false) of one variable. */
+interface TTruthComponent {
+    variableId: string
+    component: boolean
+}
+
+/** A value an accepted conditional gives a variable. */
+interface TInferredWrite {
+    variableId: string
+    value: TCoreQuadrivalentValue
+    step: TCoreDerivationStep
+}
+
+/** A value with one truth component taken away. */
+function withoutComponent(
+    value: TCoreQuadrivalentValue,
+    component: boolean
+): TCoreQuadrivalentValue {
+    if (value === CONTESTED) return !component
+    return value === component ? null : value
+}
+
+/** Stable step order, so provenance never depends on visiting order. */
+function compareSteps(
+    a: { premiseId: string; expressionId: string },
+    b: { premiseId: string; expressionId: string }
+): number {
+    return (
+        a.premiseId.localeCompare(b.premiseId) ||
+        a.expressionId.localeCompare(b.expressionId)
+    )
+}
 
 /**
  * Run inference to a fixed point over the conditionals the reader accepted,
@@ -29,20 +63,19 @@ import { getInternallyBoundPremiseId } from "./premise-resolver.js"
  *
  * Accepting a step says the reader agrees the relationship it states is
  * correct; it asserts no value. Only an accepted `implies` or `iff` is used to
- * infer, and only **forward**, from its antecedent (left side) to its
- * consequent (right side):
+ * infer:
  *
- * - `A → B`: an antecedent with a true component writes `true` into `B`. A
- *   false antecedent writes nothing, and a false `B` writes nothing back into
- *   `A` — there is no modus tollens.
- * - `A ↔ B`: an antecedent that is not unknown writes its own value into
- *   `B`. Nothing flows from `B` back to `A`.
+ * - `A → B`, left to right only: an `A` with a true component writes `true`
+ *   into `B`. A false `A` writes nothing, and a false `B` writes nothing back
+ *   into `A` — there is no modus tollens.
+ * - `A ↔ B`, in both directions: a side that is not unknown writes its own
+ *   value into the other side.
  *
- * An accepted `and`, `or`, `xor` or `not`, at any depth, infers nothing. A
- * consequent must be a variable or a negated variable, looked through formula
- * nodes (see `resolveConsequentTarget`); a negated one receives the opposite
- * value, and any other consequent receives nothing. Grammar rule `D-8`
- * reports such a premise. The antecedent may be compound: it is only ever
+ * An accepted `and`, `or`, `xor` or `not`, at any depth, infers nothing. The
+ * side that receives a value must be a variable or a negated variable, looked
+ * through formula nodes (see `listInferenceDirections`); a negated one receives
+ * the opposite value, and any other side receives nothing. Grammar rule `D-8`
+ * reports a premise with no side to write into. A compound side is only ever
  * evaluated, never written.
  *
  * A rejection is not a truth value either: it strikes the premise it lives
@@ -87,13 +120,14 @@ export function propagateOperatorConstraints(
     assignment: TCoreExpressionAssignment,
     options?: TCorePropagationOptions
 ): TCoreResolvedVariableValues {
-    return closeUnderAcceptedOperators(ctx, assignment, options).variables
+    return runClosure(ctx, assignment, options).variables
 }
 
 /**
  * `propagateOperatorConstraints` plus the provenance of every value it saw or
- * produced. The two share one closure, so a tag is recorded where the value is
- * actually set rather than reconstructed afterwards.
+ * produced. A value's provenance names the step that gave it first, and a
+ * contested value's names every step that gave one of its halves. Neither ever
+ * names a step that only hands the value back, as an `iff` can.
  */
 export function closeUnderAcceptedOperators(
     ctx: TArgumentEvaluationContext,
@@ -102,6 +136,22 @@ export function closeUnderAcceptedOperators(
 ): {
     variables: TCoreResolvedVariableValues
     provenance: Record<string, TCoreVariableProvenance>
+} {
+    const { variables, explain } = runClosure(ctx, assignment, options)
+    return { variables, provenance: explain() }
+}
+
+/**
+ * The closure itself. `explain` works out the provenance, which a caller that
+ * wants only the values can skip.
+ */
+function runClosure(
+    ctx: TArgumentEvaluationContext,
+    assignment: TCoreExpressionAssignment,
+    options?: TCorePropagationOptions
+): {
+    variables: TCoreResolvedVariableValues
+    explain: () => Record<string, TCoreVariableProvenance>
 } {
     const vars: TCoreResolvedVariableValues = { ...assignment.variables }
     for (const variableId of options?.withheldVariableIds ?? []) {
@@ -143,21 +193,26 @@ export function closeUnderAcceptedOperators(
     }
 
     /**
-     * Resolve the current four-valued value of an expression subtree given the
-     * current variable assignments. Does not force-accept nested operators —
+     * Resolve the four-valued value of an expression subtree under the given
+     * variable values. Does not force-accept nested operators —
      * evaluates them normally.
      */
-    const resolveValue = (exprId: string): TCoreQuadrivalentValue => {
+    const resolveValue = (
+        exprId: string,
+        values: TCoreResolvedVariableValues
+    ): TCoreQuadrivalentValue => {
         const expr = exprById.get(exprId)
         if (!expr) return null
 
         if (expr.type === "variable") {
-            return vars[expr.variableId] ?? null
+            return values[expr.variableId] ?? null
         }
 
         if (expr.type === "formula") {
             const children = childrenOf.get(expr.id) ?? []
-            return children.length > 0 ? resolveValue(children[0].id) : null
+            return children.length > 0
+                ? resolveValue(children[0].id, values)
+                : null
         }
 
         // operator
@@ -170,53 +225,59 @@ export function closeUnderAcceptedOperators(
         switch (op) {
             case "not":
                 return children.length > 0
-                    ? belnapNot(resolveValue(children[0].id))
+                    ? belnapNot(resolveValue(children[0].id, values))
                     : null
             case "and":
                 return children.reduce<TCoreQuadrivalentValue>(
-                    (acc, child) => belnapAnd(acc, resolveValue(child.id)),
+                    (acc, child) =>
+                        belnapAnd(acc, resolveValue(child.id, values)),
                     true
                 )
             case "or":
                 return children.reduce<TCoreQuadrivalentValue>(
-                    (acc, child) => belnapOr(acc, resolveValue(child.id)),
+                    (acc, child) =>
+                        belnapOr(acc, resolveValue(child.id, values)),
                     false
                 )
             case "xor":
                 return children.reduce<TCoreQuadrivalentValue>(
-                    (acc, child) => belnapXor(acc, resolveValue(child.id)),
+                    (acc, child) =>
+                        belnapXor(acc, resolveValue(child.id, values)),
                     false
                 )
             case "implies": {
                 return children.length >= 2
                     ? belnapImplies(
-                          resolveValue(children[0].id),
-                          resolveValue(children[1].id)
+                          resolveValue(children[0].id, values),
+                          resolveValue(children[1].id, values)
                       )
                     : null
             }
             case "iff": {
                 return children.length >= 2
                     ? belnapIff(
-                          resolveValue(children[0].id),
-                          resolveValue(children[1].id)
+                          resolveValue(children[0].id, values),
+                          resolveValue(children[1].id, values)
                       )
                     : null
             }
         }
     }
 
-    /** Variable IDs in an expression subtree that currently hold a value. */
-    const collectValuedVariableIds = (exprId: string): string[] => {
+    /** Variable IDs in an expression subtree that hold a value. */
+    const collectValuedVariableIds = (
+        exprId: string,
+        values: TCoreResolvedVariableValues
+    ): string[] => {
         const expr = exprById.get(exprId)
         if (!expr) return []
         if (expr.type === "variable") {
-            return (vars[expr.variableId] ?? null) === null
+            return (values[expr.variableId] ?? null) === null
                 ? []
                 : [expr.variableId]
         }
         return (childrenOf.get(expr.id) ?? []).flatMap((child) =>
-            collectValuedVariableIds(child.id)
+            collectValuedVariableIds(child.id, values)
         )
     }
 
@@ -243,30 +304,35 @@ export function closeUnderAcceptedOperators(
         if (val !== null && val !== undefined) readerAssigned.add(varId)
     }
 
-    /** Join a value into a variable. Returns true iff the variable changed. */
+    /**
+     * Join a value into a variable. Returns true iff the variable changed.
+     * `keptOut` names one truth component of one variable to drop.
+     */
     const joinInto = (
+        values: TCoreResolvedVariableValues,
         variableId: string,
-        value: TCoreQuadrivalentValue
+        value: TCoreQuadrivalentValue,
+        keptOut?: TTruthComponent
     ): boolean => {
-        const current = vars[variableId] ?? null
-        const merged = joinKnowledge(current, value)
+        const allowed =
+            keptOut?.variableId === variableId
+                ? withoutComponent(value, keptOut.component)
+                : value
+        const current = values[variableId] ?? null
+        const merged = joinKnowledge(current, allowed)
         if (merged === current) return false
-        vars[variableId] = merged
+        values[variableId] = merged
         return true
     }
 
-    /**
-     * Join each premise-bound variable's premise, under the current values,
-     * into the variable. Returns true iff any variable changed.
-     */
-    const readBoundPremises = (): boolean => {
-        let anyChanged = false
-        for (const [variableId, rootId] of boundRootIds) {
-            if (rootId === undefined) continue
-            if (joinInto(variableId, resolveValue(rootId))) anyChanged = true
-        }
-        return anyChanged
-    }
+    /** Each premise-bound variable's value as its premise alone gives it. */
+    const readBoundPremises = (
+        values: TCoreResolvedVariableValues
+    ): { variableId: string; value: TCoreQuadrivalentValue }[] =>
+        [...boundRootIds].map(([variableId, rootId]) => ({
+            variableId,
+            value: rootId === undefined ? null : resolveValue(rootId, values),
+        }))
 
     // A premise-bound variable the set values already decide is fixed for the
     // whole run too. Its value was worked out from values that never change,
@@ -274,154 +340,172 @@ export function closeUnderAcceptedOperators(
     // same answer whatever they become, so reading its premise again later
     // cannot contest it.
     let settling = true
-    while (settling) settling = readBoundPremises()
+    while (settling) {
+        settling = false
+        for (const { variableId, value } of readBoundPremises(vars)) {
+            if (joinInto(vars, variableId, value)) settling = true
+        }
+    }
     const settledByPremise = new Set(
         [...boundRootIds.keys()].filter((id) => (vars[id] ?? null) !== null)
     )
 
-    /**
-     * Every accepted step that contributed a component to a variable, keyed
-     * by the step's expression and the truth component it wrote. A step is recorded each
-     * time its rule fires, whether or not the merge changed anything, and the
-     * record is overwritten — so at the fixed point every entry carries
-     * `fromVariableIds` read off the converged state rather than off whatever
-     * was known the first time the rule happened to run.
-     */
-    const contributions = new Map<
-        string,
-        Map<string, { step: TCoreDerivationStep; value: boolean }>
-    >()
-
-    /**
-     * Write an inferred value through a consequent into its variable, and
-     * record the step. A negated consequent receives the opposite value
-     * (`CONTESTED` stays `CONTESTED`). A consequent that is not a variable or
-     * a negated variable receives nothing, and neither does a variable the
-     * reader assigned or one whose premise the set values decide. Returns true
-     * iff the variable gained a truth component it did not already have.
-     */
-    const writeConsequent = (
-        consequent: TCorePropositionalExpression,
-        value: TCoreQuadrivalentValue,
-        step: TCoreDerivationStep
-    ): boolean => {
-        const target = resolveConsequentTarget(
-            consequent,
-            (parentId) => childrenOf.get(parentId) ?? []
+    // Every way an accepted conditional may write into a variable that is
+    // neither the reader's nor settled, in a stable order. A rejection, and
+    // every other accepted operator, infers nothing.
+    const inferences = inferringExpressions
+        .flatMap((expr) => {
+            if (expr.type !== "operator") return []
+            const { operator } = expr
+            if (operator !== "implies" && operator !== "iff") return []
+            if (opAssignments[expr.id] !== "accepted") return []
+            return listInferenceDirections(
+                expr,
+                (parentId) => childrenOf.get(parentId) ?? []
+            ).map(({ source, target }) => ({
+                operator,
+                source,
+                target,
+                expressionId: expr.id,
+                premiseId: premiseIdOf.get(expr.id)!,
+            }))
+        })
+        .filter(
+            ({ target }) =>
+                !readerAssigned.has(target.variableId) &&
+                !settledByPremise.has(target.variableId)
         )
-        if (target === undefined) return false
-        if (
-            readerAssigned.has(target.variableId) ||
-            settledByPremise.has(target.variableId)
-        ) {
-            return false
-        }
-        const written = target.negated ? belnapNot(value) : value
-        if (written === null) return false
+        .sort(compareSteps)
 
-        let byStep = contributions.get(target.variableId)
-        if (!byStep) {
-            byStep = new Map()
-            contributions.set(target.variableId, byStep)
+    /** What every accepted conditional writes under the given values. */
+    const inferFrom = (values: TCoreResolvedVariableValues): TInferredWrite[] =>
+        inferences.flatMap(
+            ({ operator, source, target, expressionId, premiseId }) => {
+                const value = inferThrough(
+                    operator,
+                    resolveValue(source.id, values),
+                    target
+                )
+                if (value === null) return []
+                const fromVariableIds = [
+                    ...new Set(collectValuedVariableIds(source.id, values)),
+                ].filter((id) => id !== target.variableId)
+                return [
+                    {
+                        variableId: target.variableId,
+                        value,
+                        step: { expressionId, premiseId, fromVariableIds },
+                    },
+                ]
+            }
+        )
+
+    /**
+     * Run every rule until nothing changes. Each round reads the values as
+     * they stood at its start and applies all its writes together, so the
+     * round a value first appears in does not depend on the order premises
+     * are visited in. `firstSteps` records the step that gave each value in
+     * that round.
+     */
+    const runToFixedPoint = (
+        keptOut?: TTruthComponent
+    ): {
+        values: TCoreResolvedVariableValues
+        firstSteps: Map<string, TCoreDerivationStep>
+    } => {
+        const values = { ...vars }
+        const firstSteps = new Map<string, TCoreDerivationStep>()
+        let changed = true
+        while (changed) {
+            changed = false
+            const premiseReads = readBoundPremises(values)
+            const writes = inferFrom(values)
+            for (const { variableId, step } of writes) {
+                if (
+                    (values[variableId] ?? null) === null &&
+                    !firstSteps.has(variableId)
+                ) {
+                    firstSteps.set(variableId, step)
+                }
+            }
+            for (const { variableId, value } of [...premiseReads, ...writes]) {
+                if (joinInto(values, variableId, value, keptOut)) changed = true
+            }
         }
-        // One record per step and truth component, so a step that writes
-        // `CONTESTED` is recorded as contributing both.
+        return { values, firstSteps }
+    }
+
+    /**
+     * The steps behind a contested variable. For each truth component, run
+     * again with that component kept out of the variable: a step that still
+     * gives it does not owe it to the variable itself.
+     */
+    const listContestingSteps = (variableId: string): TCoreContestingStep[] => {
+        const steps = new Map<string, TCoreContestingStep>()
         for (const component of [true, false]) {
-            if (
-                component
-                    ? hasTrueComponent(written)
-                    : hasFalseComponent(written)
-            ) {
-                byStep.set(`${step.expressionId}|${String(component)}`, {
-                    step,
-                    value: component,
+            const { values } = runToFixedPoint({ variableId, component })
+            for (const write of inferFrom(values)) {
+                if (write.variableId !== variableId) continue
+                if (
+                    !(component
+                        ? hasTrueComponent(write.value)
+                        : hasFalseComponent(write.value))
+                ) {
+                    continue
+                }
+                const { expressionId, premiseId, fromVariableIds } = write.step
+                const earlier = steps.get(expressionId)
+                steps.set(expressionId, {
+                    expressionId,
+                    premiseId,
+                    fromVariableIds: [
+                        ...new Set([
+                            ...(earlier?.fromVariableIds ?? []),
+                            ...fromVariableIds,
+                        ]),
+                    ],
+                    inferredValue:
+                        earlier === undefined ||
+                        earlier.inferredValue === component
+                            ? component
+                            : CONTESTED,
                 })
             }
         }
-
-        return joinInto(target.variableId, written)
+        return [...steps.values()].sort(compareSteps)
     }
 
-    // Sweep the accepted conditionals until nothing changes; a rejection,
-    // and every other accepted operator, infers nothing. Both triggers read a
-    // truth *component* rather than an exact value, so each can only start
-    // holding as the closure learns more, never stop.
-    let changed = true
-    while (changed) {
-        changed = readBoundPremises()
+    const { values: variables, firstSteps } = runToFixedPoint()
 
-        for (const expr of inferringExpressions) {
-            const exprId = expr.id
-            if (expr.type !== "operator") continue
-            if (expr.operator !== "implies" && expr.operator !== "iff") continue
-            if (opAssignments[exprId] !== "accepted") continue
-
-            const children = childrenOf.get(exprId) ?? []
-            if (children.length < 2) continue
-            const [antecedent, consequent] = children
-            const antecedentValue = resolveValue(antecedent.id)
-            const step: TCoreDerivationStep = {
-                expressionId: exprId,
-                premiseId: premiseIdOf.get(exprId)!,
-                fromVariableIds: [
-                    ...new Set(collectValuedVariableIds(antecedent.id)),
-                ],
+    const explain = (): Record<string, TCoreVariableProvenance> => {
+        const provenance: Record<string, TCoreVariableProvenance> = {}
+        for (const [variableId, value] of Object.entries(variables)) {
+            if (value === CONTESTED) {
+                const contestedBy = listContestingSteps(variableId)
+                // A premise-bound variable no step contested has only its
+                // premise's value, which the variables in that premise
+                // account for.
+                if (boundRootIds.has(variableId) && contestedBy.length === 0) {
+                    continue
+                }
+                provenance[variableId] = {
+                    value,
+                    origin: "contested",
+                    contestedBy,
+                }
+                continue
             }
-
-            // `A → B` carries only the true component forward: a false `A`
-            // says nothing about `B`. `A ↔ B` carries `A`'s whole value.
-            const inferred: TCoreQuadrivalentValue =
-                expr.operator === "implies"
-                    ? hasTrueComponent(antecedentValue)
-                        ? true
-                        : null
-                    : antecedentValue
-            if (inferred === null) continue
-            if (writeConsequent(consequent, inferred, step)) changed = true
+            const derivedBy = firstSteps.get(variableId)
+            if (readerAssigned.has(variableId)) {
+                provenance[variableId] = { value, origin: "asserted" }
+            } else if (derivedBy !== undefined) {
+                provenance[variableId] = { value, origin: "derived", derivedBy }
+            } else if (!boundRootIds.has(variableId)) {
+                provenance[variableId] = { value, origin: "unassigned" }
+            }
         }
+        return provenance
     }
 
-    /** Stable step order, so provenance never depends on visitation order. */
-    const sortSteps = (
-        entries: { step: TCoreDerivationStep; value: boolean }[]
-    ): TCoreDerivationStep[] =>
-        [...entries]
-            .sort(
-                (a, b) =>
-                    a.step.premiseId.localeCompare(b.step.premiseId) ||
-                    a.step.expressionId.localeCompare(b.step.expressionId) ||
-                    String(a.value).localeCompare(String(b.value))
-            )
-            .map((entry) => entry.step)
-
-    const provenance: Record<string, TCoreVariableProvenance> = {}
-    for (const varId of new Set([
-        ...Object.keys(vars),
-        ...contributions.keys(),
-    ])) {
-        // A premise-bound variable no step wrote into has only its premise's
-        // value, which the variables in that premise account for.
-        if (boundRootIds.has(varId) && !contributions.has(varId)) continue
-        const value = vars[varId] ?? null
-        const steps = sortSteps([...(contributions.get(varId)?.values() ?? [])])
-        if (value === CONTESTED) {
-            provenance[varId] = {
-                value,
-                origin: "contested",
-                contestedBy: steps,
-            }
-        } else if (readerAssigned.has(varId)) {
-            provenance[varId] = { value, origin: "asserted" }
-        } else if (value !== null && steps.length > 0) {
-            provenance[varId] = {
-                value,
-                origin: "derived",
-                derivedBy: steps[0],
-            }
-        } else {
-            provenance[varId] = { value, origin: "unassigned" }
-        }
-    }
-
-    return { variables: vars, provenance }
+    return { variables, explain }
 }

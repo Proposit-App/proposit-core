@@ -605,22 +605,24 @@ Every `type='derivation'` premise has `role='supporting'` (i.e.,
 - **Valid:** a derivation premise that is not the conclusion (the default).
 - **Validator:** `validateD6`.
 
-#### D-8 — Inference consequent is a variable or a negated variable
+#### D-8 — A conditional can infer into a variable or a negated variable
 
-In every premise whose root is `implies` or `iff`, the root's second
-operand (the consequent), looking through `formula` nodes, is a `variable`
+A side **qualifies** when, looking through `formula` nodes, it is a `variable`
 expression, or a `not` whose operand, looking through `formula` nodes, is a
-`variable` expression. Evaluation infers only forward, from an accepted
-conditional's antecedent into such a consequent (a negated one receives the
-opposite value); a premise with any other consequent infers nothing when
-accepted, so it cannot do what an inference is for. The antecedent may be
-compound. The conclusion premise is checked like any other. Derivation
+`variable` expression. In every premise whose root is `implies`, the second
+operand (the consequent) qualifies. In every premise whose root is `iff`, at
+least one operand does. Evaluation infers only into a side that qualifies (a
+negated one receives the opposite value): left to right for an accepted
+`implies`, and into either side for an accepted `iff`. A premise with no such
+side infers nothing when accepted, so it cannot do what an inference is for.
+The other side may be compound. The violation names the second operand. The conclusion premise is checked like any other. Derivation
 premises are skipped, because D-1 already requires their consequent to be a
 bare variable. `A → ¬¬B` is also reported by P-2; both reports are correct,
 for different reasons.
 
-- **Invalid:** `A → (B ∧ C)`; `A ↔ (B ∨ C)`; `A → ¬¬B`; `A → ¬(B ∧ C)`.
-- **Valid:** `A → B`; `(A ∧ C) → B`; `A → ¬B`; `A ↔ ¬B`; `A → formula(B)`.
+- **Invalid:** `A → (B ∧ C)`; `(A ∧ D) ↔ (B ∨ C)`; `A → ¬¬B`; `A → ¬(B ∧ C)`.
+- **Valid:** `A → B`; `(A ∧ C) → B`; `A → ¬B`; `A ↔ ¬B`; `A ↔ (B ∨ C)`;
+  `A → formula(B)`.
 - **Rewrite:** `A → (B ∧ C)` as the two premises `A → B` and `A → C`.
 - **Validator:** `validateD8`.
 

@@ -713,8 +713,8 @@ proposit-core <argument-id> latest analysis validate-assignments
 Record a decision about an operator: accepted (you agree with the step), rejected (you think it is wrong), or unset (no decision). A decision is not a truth value — rejecting an operator strikes the whole premise it lives in from the evaluated set and asserts nothing:
 
 ```bash
-# Accept an operator (an accepted implies/iff carries values forward, from
-# its left side into a right side you left unknown; other operators carry nothing)
+# Accept an operator (an accepted implies carries values from left to right, and
+# an accepted iff both ways, into claims you left unknown; others carry nothing)
 proposit-core <argument-id> latest analysis set-operator <operator-id> accepted
 
 # Reject an operator (strikes its premise; nothing is forced false)

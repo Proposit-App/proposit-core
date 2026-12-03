@@ -35,7 +35,11 @@ import {
     hasTrueComponent,
     joinKnowledge,
 } from "./belnap.js"
-import { resolveConsequentTarget, resolveInferenceRoot } from "./consequent.js"
+import {
+    inferThrough,
+    listInferenceDirections,
+    resolveInferenceRoot,
+} from "./consequent.js"
 import { getInternallyBoundPremiseId } from "./premise-resolver.js"
 import {
     closeUnderAcceptedOperators,
@@ -254,11 +258,12 @@ function collectAcceptanceReports(
             (root.operator === "implies" || root.operator === "iff") &&
             operands.length >= 2
         ) {
-            const [antecedent, consequent] = operands
-            const target = resolveConsequentTarget(consequent, getChildren)
+            const operator = root.operator
+            const [left, right] = operands
+            const directions = listInferenceDirections(root, getChildren)
 
-            if (target === undefined) {
-                // Nothing can be inferred into this right side. A derivation
+            if (directions.length === 0) {
+                // Nothing can be inferred into this premise. A derivation
                 // premise's shape is `D-1`'s to report.
                 if (
                     !premiseIsFalse &&
@@ -267,7 +272,7 @@ function collectAcceptanceReports(
                     acceptanceConflicts.push({
                         kind: "acceptedPremiseInert",
                         premiseId,
-                        expressionId: consequent.id,
+                        expressionId: right.id,
                     })
                 }
             } else {
@@ -281,54 +286,70 @@ function collectAcceptanceReports(
                         getChildren,
                         input.variables
                     )
-                const antecedentValue = valueOf(antecedent.id)
-                const antecedentVariableIds = listSubtreeVariableIds(
-                    antecedent,
-                    getChildren
-                )
 
-                // The step fires into a variable that already had a value,
-                // and would write one that disagrees with it.
-                const inferred: TCoreQuadrivalentValue =
-                    root.operator === "implies"
-                        ? hasTrueComponent(antecedentValue)
-                            ? true
-                            : null
-                        : antecedentValue
-                const written = target.negated ? belnapNot(inferred) : inferred
-                const assigned = input.assignedValueOf(target.variableId)
-                if (
-                    (assigned === true && hasFalseComponent(written)) ||
-                    (assigned === false && hasTrueComponent(written))
-                ) {
+                // The step would give a variable that already had a value one
+                // that disagrees with it. Only the half that disagrees is
+                // reported: the other may be the assigned value itself, carried
+                // to the source side by this same `iff`.
+                const contradicted = directions.flatMap(
+                    ({ source, target }) => {
+                        const { variableId } = target
+                        const written = inferThrough(
+                            operator,
+                            valueOf(source.id),
+                            target
+                        )
+                        const assignedValue = input.assignedValueOf(variableId)
+                        const disagrees =
+                            (assignedValue === true &&
+                                hasFalseComponent(written)) ||
+                            (assignedValue === false &&
+                                hasTrueComponent(written))
+                        if (assignedValue === null || !disagrees) return []
+                        return [{ source, variableId, assignedValue }]
+                    }
+                )
+                if (contradicted.length > 0) {
+                    const { source, variableId, assignedValue } =
+                        contradicted[0]
                     acceptanceConflicts.push({
                         kind: "assignmentContradicted",
                         premiseId,
                         expressionId: root.id,
-                        variableId: target.variableId,
-                        assignedValue: assigned,
-                        assignedBy: input.assignedByOf(target.variableId),
-                        inferredValue: written,
-                        fromVariableIds: antecedentVariableIds.filter(
-                            (id) => (input.variables[id] ?? null) !== null
+                        variableId,
+                        assignedValue,
+                        assignedBy: input.assignedByOf(variableId),
+                        inferredValue: !assignedValue,
+                        fromVariableIds: listSubtreeVariableIds(
+                            source,
+                            getChildren
+                        ).filter(
+                            (id) =>
+                                id !== variableId &&
+                                (input.variables[id] ?? null) !== null
                         ),
                     })
                     continue
                 }
 
-                // The premise needs its left side to take a value inference
-                // will not run backward to supply.
-                const consequentValue = valueOf(consequent.id)
+                // The premise needs a side inference cannot write into to take
+                // a value.
+                const stuck = [left, right].find(
+                    (operand) =>
+                        !directions.some(({ receiver }) => receiver === operand)
+                )
+                const otherValue = valueOf(stuck === right ? left.id : right.id)
                 if (
-                    antecedentValue === null &&
-                    (consequentValue === false ||
-                        (root.operator === "iff" && consequentValue === true))
+                    stuck !== undefined &&
+                    valueOf(stuck.id) === null &&
+                    (otherValue === false ||
+                        (operator === "iff" && otherValue === true))
                 ) {
                     unresolvedAcceptances.push({
                         premiseId,
-                        expressionId: antecedent.id,
-                        variableIds: antecedentVariableIds,
-                        neededValue: consequentValue,
+                        expressionId: stuck.id,
+                        variableIds: listSubtreeVariableIds(stuck, getChildren),
+                        neededValue: otherValue,
                     })
                     continue
                 }
@@ -746,24 +767,37 @@ export function evaluateArgument(
                     delete reduced[variableId]
                 return reduced
             }
-            return closeUnderAcceptedOperators(ctx, closureAssignment, {
+            return propagateOperatorConstraints(ctx, closureAssignment, {
                 ...closureOptions,
                 withheldVariableIds,
-            }).variables
+            })
         }
 
-        const conclusionClaimVariableIds = [
-            ...new Set(
-                conclusion
-                    .getExpressions()
-                    .filter((expr) => expr.type === "variable")
-                    .map((expr) => expr.variableId)
-            ),
-        ].filter((vid) => {
-            if (forcedTrueVariableIds?.has(vid) === true) return false
-            const variable = ctx.getVariable(vid)
-            return variable != null && isClaimBound(variable)
-        })
+        // Attribution asks about claims, and one claim may bind several
+        // variables. Withholding only one would let the reader's answer come
+        // back through another, and credit the argument with it.
+        const variableIdsOfClaims = (
+            claimVariableIds: readonly string[]
+        ): string[] => {
+            const claimIdOf = (variableId: string): string | undefined => {
+                const variable = ctx.getVariable(variableId)
+                return variable != null && isClaimBound(variable)
+                    ? variable.claimId
+                    : undefined
+            }
+            const claimIds = new Set(claimVariableIds.map(claimIdOf))
+            return referencedVariableIds.filter((vid) => {
+                const claimId = claimIdOf(vid)
+                return claimId !== undefined && claimIds.has(claimId)
+            })
+        }
+
+        const conclusionClaimVariableIds = variableIdsOfClaims(
+            conclusion
+                .getExpressions()
+                .filter((expr) => expr.type === "variable")
+                .map((expr) => expr.variableId)
+        ).filter((vid) => forcedTrueVariableIds?.has(vid) !== true)
         let reachedWithoutAssertion = conclusionTrue === true
         if (conclusionClaimVariableIds.length > 0) {
             const counterfactual: TCoreResolvedAssignment = {
@@ -797,7 +831,9 @@ export function evaluateArgument(
                           })
                           .map((vid) => {
                               const asserted = assignment.variables[vid]
-                              const reclosed = withhold(new Set([vid]))
+                              const reclosed = withhold(
+                                  new Set(variableIdsOfClaims([vid]))
+                              )
                               return [
                                   vid,
                                   {
