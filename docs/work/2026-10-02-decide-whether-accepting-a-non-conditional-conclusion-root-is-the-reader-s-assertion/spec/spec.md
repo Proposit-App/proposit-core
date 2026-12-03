@@ -264,7 +264,7 @@ Arguments are built with `buildArgument`; every premise is accepted as a whole p
 
 - **Rows 9 and 13** are the maintainer's two examples.
 - **Row 9's `reachedWithoutAssertion: true`** beside `conclusionTrue: false` is the field's existing meaning: with the reader's `B` withheld, the argument alone reaches `B` true. It is unchanged from today.
-- **`claimAttribution`** goes from `{}` to omitted in rows 1-4, 10, 10b and 10c, because nothing conditional is accepted there (Goal 6).
+- **`claimAttribution`** goes from `{}` to omitted in rows 2-4, 10, 10b and 10c, because nothing conditional is accepted there (Goal 6). Row 1 keeps `{}`: its premise `M → N` is accepted, so something could be derived. (Corrected at implement: this note first listed rows 1-4.)
 - **Row 17 with `A` false**: today's value is inferred from the rule as written, and the step-1 tests confirm it.
 
 ## Acceptance criteria

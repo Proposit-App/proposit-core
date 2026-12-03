@@ -242,9 +242,9 @@ function carryInference(
     const inDerivation = premise.type === "derivation"
     const inConclusion = premise.id === index.conclusionPremiseId
     if (link.move === "reinforce") {
-        // Evaluation reads an accepted operator as "this subexpression is
-        // true", so only a conditional root, whose step is an inference, means
-        // what a reinforce says.
+        // A reinforce says an inference step holds. Only an accepted
+        // conditional root is used to infer, so a reinforce anywhere else has
+        // nothing to carry into evaluation.
         if (!atRoot) return { reason: "nestedReinforce" }
         if (expr.operator !== "implies" && expr.operator !== "iff")
             return { reason: "nonConditionalRoot" }

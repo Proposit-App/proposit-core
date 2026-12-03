@@ -189,7 +189,8 @@ queryable violations (`validate(tier)`) rather than thrown errors.
   argument. Concerns the canonical shape of derivation premises (naked-Q
   or populated `IMPLIES(antecedent, Q)`) and where typed claims may appear
   (axiomatic and citation claims only inside derivation premise
-  antecedents). Surfaced via `validate('derivable')` for UI feedback;
+  antecedents), and the consequent of every conditional premise (a
+  variable or a negated variable, so the premise can infer). Surfaced via `validate('derivable')` for UI feedback;
   enforced indirectly by the publish gate, which requires the stricter
   Presentable tier.
 
@@ -604,6 +605,25 @@ Every `type='derivation'` premise has `role='supporting'` (i.e.,
 - **Valid:** a derivation premise that is not the conclusion (the default).
 - **Validator:** `validateD6`.
 
+#### D-8 — Inference consequent is a variable or a negated variable
+
+In every premise whose root is `implies` or `iff`, the root's second
+operand (the consequent), looking through `formula` nodes, is a `variable`
+expression, or a `not` whose operand, looking through `formula` nodes, is a
+`variable` expression. Evaluation infers only forward, from an accepted
+conditional's antecedent into such a consequent (a negated one receives the
+opposite value); a premise with any other consequent infers nothing when
+accepted, so it cannot do what an inference is for. The antecedent may be
+compound. The conclusion premise is checked like any other. Derivation
+premises are skipped, because D-1 already requires their consequent to be a
+bare variable. `A → ¬¬B` is also reported by P-2; both reports are correct,
+for different reasons.
+
+- **Invalid:** `A → (B ∧ C)`; `A ↔ (B ∨ C)`; `A → ¬¬B`; `A → ¬(B ∧ C)`.
+- **Valid:** `A → B`; `(A ∧ C) → B`; `A → ¬B`; `A ↔ ¬B`; `A → formula(B)`.
+- **Rewrite:** `A → (B ∧ C)` as the two premises `A → B` and `A → C`.
+- **Validator:** `validateD8`.
+
 ### 3.4 Presentable rules
 
 The ideal form. Auto-normalization (§4) preserves this tier when the
@@ -904,7 +924,7 @@ and mobile:
 ```
 S-1  S-2  S-3  S-4  S-5  S-6  S-7  S-8  S-9  S-10  S-11  S-12  S-13  S-14  S-15
 E-1            E-3  E-4  E-5  E-6  E-7  E-8  E-9  E-10
-D-1  D-2  D-3  D-4  D-5  D-6
+D-1  D-2  D-3  D-4  D-5  D-6       D-8
 P-1  P-2  P-3  P-4  P-5  P-6
 ```
 

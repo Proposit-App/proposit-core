@@ -20,47 +20,54 @@ import {
     hasTrueComponent,
     joinKnowledge,
 } from "./belnap.js"
+import { resolveConsequentTarget } from "./consequent.js"
 
 /**
- * Run constraint propagation to a fixed point over the operators the reader
- * accepted, filling in variable values the granted steps force.
+ * Run inference to a fixed point over the conditionals the reader accepted,
+ * filling in values for the variables the reader left unknown.
  *
- * Only acceptances propagate. A rejection is not a truth value: it strikes the
- * premise it lives in, and the caller excludes that premise here via
- * `options.excludedPremiseIds` — so nothing inside a struck premise
- * contributes, and no value is ever forced `false` by a refusal.
+ * Accepting a step says the reader agrees the relationship it states is
+ * correct; it asserts no value. Only an accepted `implies` or `iff` is used to
+ * infer, and only **forward**, from its antecedent (left side) to its
+ * consequent (right side):
  *
- * Each step **merges** what it forces into the variable's current value rather
- * than overwriting it or declining to write, so two steps that force opposite
- * values leave the variable `CONTESTED` instead of letting whichever step ran
- * first decide. That merge is the join of the knowledge order, every rule's
- * trigger is monotone in that same order, and the state space is finite — so
- * the sweep converges to the least fixed point above the reader's assignment
- * and reaches it whatever order premises, expressions and rules are visited
- * in.
+ * - `A → B`: an antecedent with a true component writes `true` into `B`. A
+ *   false antecedent writes nothing, and a false `B` writes nothing back into
+ *   `A` — there is no modus tollens.
+ * - `A ↔ B`: an antecedent that is not unknown writes its own value into
+ *   `B`. Nothing flows from `B` back to `A`.
  *
- * Each rule moves **one truth component in one direction**, and that is not
- * decoration: an accepted `A → B` fires forward on `A` being told true and
- * merges told-true into `B`, and backward on `B` being told false merging
- * told-false into `A`. Transferring both components at once would read the
- * conditional as a biconditional and derive `B` false from `A` false. The
- * one-directional pairing is what a material implication licenses; only `iff`
- * carries both components both ways.
+ * An accepted `and`, `or`, `xor` or `not`, at any depth, infers nothing. A
+ * consequent must be a variable or a negated variable, looked through formula
+ * nodes (see `resolveConsequentTarget`); a negated one receives the opposite
+ * value, and any other consequent receives nothing. Grammar rule `D-8`
+ * reports such a premise. The antecedent may be compound: it is only ever
+ * evaluated, never written.
  *
- * Because only the told-true component travels forward, a contested variable
- * can produce an uncontested `true` downstream and leave every aggregate fact
- * reading clean. `evaluateArgument` reports `contestedVariableIds` so a
- * conflict is never inferred from the aggregates. Attribution's counterfactual depends on that: withholding an assertion
- * and re-closing must give one answer, and must not let mutually supporting
- * premises certify each other.
+ * A rejection is not a truth value either: it strikes the premise it lives
+ * in, and the caller excludes that premise here via
+ * `options.excludedPremiseIds`, so nothing inside it contributes.
  *
- * A reader's own assertion takes part in the merge like any other source. If
- * the reader asserts a value that a granted step contradicts, the result is
- * `CONTESTED` — the conflict is reported, not silently resolved in either
- * direction.
+ * **The reader's values always win.** Inference writes only into variables
+ * the reader left unknown (absent, or an explicit `null`). A write into a
+ * variable the reader assigned does nothing; `evaluateArgument` reports the
+ * disagreement in `acceptanceConflicts` instead. Into any other variable, each
+ * write **merges** — joins in the knowledge order — rather than overwriting or
+ * declining, so two steps filling one unknown variable with opposite values
+ * leave it `CONTESTED` instead of letting whichever ran first decide.
+ *
+ * The run is monotone and therefore order-independent: every trigger tests a
+ * truth component, which only ever gains components; every write is a join
+ * into a variable outside the reader's set; and that set is fixed before the
+ * run starts and never changes during it. The rule must be "assigned by the
+ * reader", never "not yet derived" — letting the first derived value win
+ * would make the result depend on the order premises are visited in, and
+ * attribution's counterfactual (withhold an assertion, re-close, ask again)
+ * depends on one answer.
  *
  * Axiomatic-bound variables are forced to `true` by `ArgumentEngine`'s
- * pre-pass before this function runs, and are merged on the same footing.
+ * pre-pass before this function runs, so they are in the reader's set:
+ * inference never contests an axiom.
  */
 export function propagateOperatorConstraints(
     ctx: TArgumentEvaluationContext,
@@ -173,25 +180,6 @@ export function closeUnderAcceptedOperators(
         }
     }
 
-    /**
-     * Unwrap formula wrappers to find the leaf variable expression.
-     * Returns the variableId if the leaf is a variable, otherwise null.
-     */
-    const resolveLeafVariableId = (
-        expr: TCorePropositionalExpression
-    ): string | null => {
-        if (expr.type === "variable") {
-            return expr.variableId
-        }
-        if (expr.type === "formula") {
-            const children = childrenOf.get(expr.id) ?? []
-            if (children.length > 0) {
-                return resolveLeafVariableId(children[0])
-            }
-        }
-        return null
-    }
-
     /** Variable IDs in an expression subtree that currently hold a value. */
     const collectValuedVariableIds = (exprId: string): string[] => {
         const expr = exprById.get(exprId)
@@ -206,16 +194,17 @@ export function closeUnderAcceptedOperators(
         )
     }
 
-    // Variable IDs the reader supplied a value for. Propagation merges into
-    // them like any other source; the set only tags provenance.
-    const userAssigned = new Set<string>()
+    // The variables the reader supplied a value for, after withholding.
+    // Inference never writes into them, and the set is fixed for the whole
+    // run: that is what keeps the closure monotone, and so order-independent.
+    const readerAssigned = new Set<string>()
     for (const [varId, val] of Object.entries(vars)) {
-        if (val !== null && val !== undefined) userAssigned.add(varId)
+        if (val !== null && val !== undefined) readerAssigned.add(varId)
     }
 
     /**
-     * Every granted step that contributed a component to a variable, keyed by
-     * the step's expression and the value it forced. A step is recorded each
+     * Every accepted step that contributed a component to a variable, keyed
+     * by the step's expression and the truth component it wrote. A step is recorded each
      * time its rule fires, whether or not the merge changed anything, and the
      * record is overwritten — so at the fixed point every entry carries
      * `fromVariableIds` read off the converged state rather than off whatever
@@ -227,201 +216,89 @@ export function closeUnderAcceptedOperators(
     >()
 
     /**
-     * Merge a value into a child expression's leaf variable and record the
-     * step that forced it. Returns true iff the variable gained a component
+     * Write an inferred value through a consequent into its variable, and
+     * record the step. A negated consequent receives the opposite value
+     * (`CONTESTED` stays `CONTESTED`). A consequent that is not a variable or
+     * a negated variable receives nothing, and neither does a variable the
+     * reader assigned. Returns true iff the variable gained a truth component
      * it did not already have.
      */
-    const mergeIntoChild = (
-        child: TCorePropositionalExpression,
-        value: boolean,
+    const writeConsequent = (
+        consequent: TCorePropositionalExpression,
+        value: TCoreQuadrivalentValue,
         step: TCoreDerivationStep
     ): boolean => {
-        const varId = resolveLeafVariableId(child)
-        if (varId == null) return false
+        const target = resolveConsequentTarget(
+            consequent,
+            (parentId) => childrenOf.get(parentId) ?? []
+        )
+        if (target === undefined) return false
+        if (readerAssigned.has(target.variableId)) return false
+        const written = target.negated ? belnapNot(value) : value
+        if (written === null) return false
 
-        let byStep = contributions.get(varId)
+        let byStep = contributions.get(target.variableId)
         if (!byStep) {
             byStep = new Map()
-            contributions.set(varId, byStep)
+            contributions.set(target.variableId, byStep)
         }
-        byStep.set(`${step.expressionId}|${String(value)}`, { step, value })
+        // One record per step and truth component, so a step that writes
+        // `CONTESTED` is recorded as contributing both.
+        for (const component of [true, false]) {
+            if (
+                component
+                    ? hasTrueComponent(written)
+                    : hasFalseComponent(written)
+            ) {
+                byStep.set(`${step.expressionId}|${String(component)}`, {
+                    step,
+                    value: component,
+                })
+            }
+        }
 
-        const current = vars[varId] ?? null
-        const merged = joinKnowledge(current, value)
+        const current = vars[target.variableId] ?? null
+        const merged = joinKnowledge(current, written)
         if (merged === current) return false
-        vars[varId] = merged
+        vars[target.variableId] = merged
         return true
     }
 
-    // One pass over accepted operators; a rejection propagates nothing. Every
-    // trigger below reads a truth *component* rather than an exact value, so
-    // it can only start holding as the closure learns more, never stop.
+    // Sweep the accepted conditionals until nothing changes; a rejection,
+    // and every other accepted operator, infers nothing. Both triggers read a
+    // truth *component* rather than an exact value, so each can only start
+    // holding as the closure learns more, never stop.
     let changed = true
     while (changed) {
         changed = false
 
         for (const [exprId, expr] of exprById) {
             if (expr.type !== "operator") continue
+            if (expr.operator !== "implies" && expr.operator !== "iff") continue
             if (opAssignments[exprId] !== "accepted") continue
 
-            const op = expr.operator
             const children = childrenOf.get(exprId) ?? []
-            const stepFrom = (
-                consumedExpressionIds: string[]
-            ): TCoreDerivationStep => ({
+            if (children.length < 2) continue
+            const [antecedent, consequent] = children
+            const antecedentValue = resolveValue(antecedent.id)
+            const step: TCoreDerivationStep = {
                 expressionId: exprId,
                 premiseId: premiseIdOf.get(exprId)!,
                 fromVariableIds: [
-                    ...new Set(
-                        consumedExpressionIds.flatMap(collectValuedVariableIds)
-                    ),
+                    ...new Set(collectValuedVariableIds(antecedent.id)),
                 ],
-            })
-
-            switch (op) {
-                case "not": {
-                    // ¬A accepted (= true) => child must be false
-                    if (children.length > 0) {
-                        if (mergeIntoChild(children[0], false, stepFrom([])))
-                            changed = true
-                    }
-                    break
-                }
-                case "and": {
-                    // A ∧ B accepted => all children must be true
-                    for (const child of children) {
-                        if (mergeIntoChild(child, true, stepFrom([])))
-                            changed = true
-                    }
-                    break
-                }
-                case "or": {
-                    // A ∨ B accepted: a child whose every sibling is known
-                    // false must itself be true.
-                    const isFalse = children.map((child) =>
-                        hasFalseComponent(resolveValue(child.id))
-                    )
-                    for (const [index, child] of children.entries()) {
-                        const siblingsAllFalse = isFalse.every(
-                            (value, other) => other === index || value
-                        )
-                        if (!siblingsAllFalse) continue
-                        const consumed = children
-                            .filter((_, other) => other !== index)
-                            .map((sibling) => sibling.id)
-                        if (mergeIntoChild(child, true, stepFrom(consumed)))
-                            changed = true
-                    }
-                    break
-                }
-                case "xor": {
-                    // A ⊻ B ⊻ C accepted (= odd parity): a child is determined
-                    // exactly when its siblings are. Each sibling readable only
-                    // one way fixes a parity bit, and the child takes whatever
-                    // remainder makes the count odd. A sibling readable *both*
-                    // ways leaves both parities open, so both answers merge in
-                    // and the child lands on CONTESTED. A sibling readable
-                    // neither way carries no parity at all, and nothing is
-                    // forced — parity depends on every operand, so one unknown
-                    // operand hides the whole relation.
-                    //
-                    // Both triggers read truth components, which the closure
-                    // only ever gains. A later pass can therefore add a forced
-                    // value but never retract one — including when a sibling
-                    // becomes readable both ways, whose CONTESTED answer
-                    // subsumes the single value an earlier pass merged. That is
-                    // what keeps the closure monotone, and so order-independent.
-                    for (const [index, child] of children.entries()) {
-                        const siblings = children.filter(
-                            (_, other) => other !== index
-                        )
-                        const siblingValues = siblings.map((sibling) =>
-                            resolveValue(sibling.id)
-                        )
-                        const everySiblingReadable = siblingValues.every(
-                            (value) =>
-                                hasTrueComponent(value) ||
-                                hasFalseComponent(value)
-                        )
-                        if (!everySiblingReadable) continue
-
-                        const step = stepFrom(
-                            siblings.map((sibling) => sibling.id)
-                        )
-                        const anySiblingAmbiguous = siblingValues.some(
-                            (value) =>
-                                hasTrueComponent(value) &&
-                                hasFalseComponent(value)
-                        )
-                        if (anySiblingAmbiguous) {
-                            if (mergeIntoChild(child, true, step))
-                                changed = true
-                            if (mergeIntoChild(child, false, step))
-                                changed = true
-                            continue
-                        }
-
-                        const trueSiblings =
-                            siblingValues.filter(hasTrueComponent).length
-                        if (mergeIntoChild(child, trueSiblings % 2 === 0, step))
-                            changed = true
-                    }
-                    break
-                }
-                case "implies": {
-                    // A → B accepted: A true => B true; B false => A false
-                    if (children.length >= 2) {
-                        const leftValue = resolveValue(children[0].id)
-                        const rightValue = resolveValue(children[1].id)
-                        if (hasTrueComponent(leftValue)) {
-                            if (
-                                mergeIntoChild(
-                                    children[1],
-                                    true,
-                                    stepFrom([children[0].id])
-                                )
-                            )
-                                changed = true
-                        }
-                        if (hasFalseComponent(rightValue)) {
-                            if (
-                                mergeIntoChild(
-                                    children[0],
-                                    false,
-                                    stepFrom([children[1].id])
-                                )
-                            )
-                                changed = true
-                        }
-                    }
-                    break
-                }
-                case "iff": {
-                    // A ↔ B accepted: each side carries its components across
-                    if (children.length >= 2) {
-                        const sides: [
-                            TCorePropositionalExpression,
-                            TCorePropositionalExpression,
-                        ][] = [
-                            [children[0], children[1]],
-                            [children[1], children[0]],
-                        ]
-                        for (const [source, target] of sides) {
-                            const sourceValue = resolveValue(source.id)
-                            const step = stepFrom([source.id])
-                            if (hasTrueComponent(sourceValue)) {
-                                if (mergeIntoChild(target, true, step))
-                                    changed = true
-                            }
-                            if (hasFalseComponent(sourceValue)) {
-                                if (mergeIntoChild(target, false, step))
-                                    changed = true
-                            }
-                        }
-                    }
-                    break
-                }
             }
+
+            // `A → B` carries only the true component forward: a false `A`
+            // says nothing about `B`. `A ↔ B` carries `A`'s whole value.
+            const inferred: TCoreQuadrivalentValue =
+                expr.operator === "implies"
+                    ? hasTrueComponent(antecedentValue)
+                        ? true
+                        : null
+                    : antecedentValue
+            if (inferred === null) continue
+            if (writeConsequent(consequent, inferred, step)) changed = true
         }
     }
 
@@ -451,7 +328,7 @@ export function closeUnderAcceptedOperators(
                 origin: "contested",
                 contestedBy: steps,
             }
-        } else if (userAssigned.has(varId)) {
+        } else if (readerAssigned.has(varId)) {
             provenance[varId] = { value, origin: "asserted" }
         } else if (value !== null && steps.length > 0) {
             provenance[varId] = {

@@ -1,0 +1,1162 @@
+// Accepting a step says the reader agrees the relationship it states is
+// correct; it asserts no value. Only an accepted `implies` or `iff` is used to
+// infer, only left to right, and only into a variable the reader left unknown.
+// When the reader's own values conflict with a premise they accepted, the
+// result lists the conflict in `acceptanceConflicts` instead of changing the
+// reader's value.
+
+import { describe, expect, it } from "vitest"
+import type {
+    TArgumentEvaluationContext,
+    TEvaluablePremise,
+} from "../../src/lib/core/evaluation/argument-evaluation.js"
+import { canonicalizeOperatorAssignments } from "../../src/lib/index.js"
+import type { ArgumentEngine } from "../../src/lib/index.js"
+import { isClaimBound } from "../../src/lib/schemata/index.js"
+import {
+    CONTESTED,
+    type TCoreArgumentEvaluationOptions,
+    type TCoreArgumentEvaluationResult,
+    type TCoreOperatorAssignment,
+} from "../../src/lib/types/evaluation.js"
+import {
+    and,
+    buildArgument,
+    iff,
+    implies,
+    not,
+    or,
+    v,
+    xor,
+    type TBuildArgumentInput,
+    type TBuiltArgument,
+    type TNode,
+} from "./fixtures.js"
+
+type TReader = Record<string, boolean | null>
+type TDecisions = Record<string, TCoreOperatorAssignment>
+
+function contextOf(engine: ArgumentEngine): TArgumentEvaluationContext {
+    return {
+        argumentId: engine.getArgument().id,
+        conclusionPremiseId: engine.getRoleState().conclusionPremiseId,
+        getConclusionPremise: () =>
+            engine.getConclusionPremise() as TEvaluablePremise | undefined,
+        listSupportingPremises: () =>
+            engine.listSupportingPremises() as TEvaluablePremise[],
+        listPremises: () => engine.listPremises() as TEvaluablePremise[],
+        getVariable: (id) => engine.getVariable(id),
+        getPremise: (id) =>
+            engine.getPremise(id) as TEvaluablePremise | undefined,
+        validateEvaluability: () => engine.validateEvaluability(),
+    }
+}
+
+/** The decisions a whole-premise decision on each listed premise produces. */
+function wholePremise(
+    built: TBuiltArgument,
+    premiseIds: string[],
+    decision: TCoreOperatorAssignment = "accepted"
+): TDecisions {
+    return canonicalizeOperatorAssignments(contextOf(built.engine), {
+        premiseScope: Object.fromEntries(
+            premiseIds.map((premiseId) => [premiseId, decision])
+        ),
+    })
+}
+
+/** Every premise, the conclusion included, accepted as a whole premise. */
+function acceptEverything(built: TBuiltArgument): TDecisions {
+    return wholePremise(built, [built.conclusionPremiseId, ...built.premiseIds])
+}
+
+function evaluate(
+    built: TBuiltArgument,
+    reader: TReader,
+    decisions: TDecisions = acceptEverything(built),
+    options?: TCoreArgumentEvaluationOptions
+): TCoreArgumentEvaluationResult {
+    return built.engine.evaluate(
+        {
+            variables: Object.fromEntries(
+                Object.entries(reader).map(([name, value]) => [
+                    built.variableId(name),
+                    value,
+                ])
+            ),
+            operatorAssignments: decisions,
+        },
+        options
+    )
+}
+
+/** The claim name a test gave a variable. */
+function nameOf(built: TBuiltArgument, variableId: string): string {
+    const variable = built.engine.getVariable(variableId)
+    return variable !== undefined && isClaimBound(variable)
+        ? variable.claimId.replace(/^claim-/, "")
+        : variableId
+}
+
+/** The id of the expression at `position` under `parentId`. */
+function childOf(
+    built: TBuiltArgument,
+    premiseId: string,
+    parentId: string,
+    position = 0
+): string {
+    return built.engine.getPremise(premiseId)!.getChildExpressions(parentId)[
+        position
+    ].id
+}
+
+/** The four facts every case row reports. */
+function outcome(
+    built: TBuiltArgument,
+    result: TCoreArgumentEvaluationResult
+): {
+    conclusionTrue: unknown
+    assertedByReader: unknown
+    reachedWithoutAssertion: unknown
+    contested: string[]
+} {
+    expect(result.ok).toBe(true)
+    return {
+        conclusionTrue: result.conclusionTrue,
+        assertedByReader: result.conclusionAttribution?.assertedByReader,
+        reachedWithoutAssertion:
+            result.conclusionAttribution?.reachedWithoutAssertion,
+        contested: (result.contestedVariableIds ?? [])
+            .map((id) => nameOf(built, id))
+            .sort(),
+    }
+}
+
+function d8Violations(built: TBuiltArgument): { expressionId?: string }[] {
+    return built.engine
+        .validate("derivable")
+        .filter((violation) => violation.code === "D-8")
+}
+
+/** The value evaluation settled on for a named variable. */
+function valueOf(
+    built: TBuiltArgument,
+    result: TCoreArgumentEvaluationResult,
+    name: string
+): unknown {
+    return result.propagatedVariableValues?.[built.variableId(name)]
+}
+
+describe("the case table", () => {
+    it("an accepted conjunction conclusion is not true on its own", () => {
+        const built = buildArgument({
+            conclusion: and(v("Q"), v("R")),
+            premises: [implies(v("M"), v("N"))],
+        })
+        const result = evaluate(built, {})
+        expect(outcome(built, result)).toEqual({
+            conclusionTrue: null,
+            assertedByReader: false,
+            reachedWithoutAssertion: false,
+            contested: [],
+        })
+        expect(result.acceptanceConflicts).toEqual([])
+        // The accepted conditional could infer, so attribution is computed.
+        expect(result.claimAttribution).toEqual({})
+        expect(d8Violations(built)).toEqual([])
+    })
+
+    it("an accepted negation conclusion forces nothing", () => {
+        const built = buildArgument({ conclusion: not(v("C")) })
+        const result = evaluate(
+            built,
+            {},
+            { [built.conclusionRootId]: "accepted" }
+        )
+        expect(outcome(built, result)).toEqual({
+            conclusionTrue: null,
+            assertedByReader: false,
+            reachedWithoutAssertion: false,
+            contested: [],
+        })
+        expect(result.acceptanceConflicts).toEqual([])
+        expect(result.claimAttribution).toBeUndefined()
+        expect(d8Violations(built)).toEqual([])
+    })
+
+    it("an accepted conjunction premise does not make its operands true", () => {
+        const built = buildArgument({
+            conclusion: v("Q"),
+            premises: [and(v("Q"), v("R"))],
+        })
+        const result = evaluate(built, {})
+        expect(outcome(built, result)).toEqual({
+            conclusionTrue: null,
+            assertedByReader: false,
+            reachedWithoutAssertion: false,
+            contested: [],
+        })
+        expect(result.acceptanceConflicts).toEqual([])
+        expect(result.claimAttribution).toBeUndefined()
+        expect(d8Violations(built)).toEqual([])
+    })
+
+    it("an accepted premise the reader's values make false is listed, and nothing is forced", () => {
+        const built = buildArgument({
+            conclusion: v("Q"),
+            premises: [and(not(v("C")), v("Q"))],
+        })
+        const result = evaluate(built, { C: true })
+        expect(outcome(built, result)).toEqual({
+            conclusionTrue: null,
+            assertedByReader: false,
+            reachedWithoutAssertion: false,
+            contested: [],
+        })
+        expect(result.acceptanceConflicts).toEqual([
+            {
+                kind: "acceptedPremiseFalse",
+                premiseId: built.premiseIds[0],
+                expressionId: built.rootIds[0],
+            },
+        ])
+        expect(result.claimAttribution).toBeUndefined()
+        expect(d8Violations(built)).toEqual([])
+    })
+
+    it("a compound consequent is reported by D-8, with nothing given", () => {
+        const built = buildArgument({
+            conclusion: v("C"),
+            premises: [implies(v("A"), and(v("B"), v("C")))],
+        })
+        const result = evaluate(built, {})
+        expect(outcome(built, result)).toEqual({
+            conclusionTrue: null,
+            assertedByReader: false,
+            reachedWithoutAssertion: false,
+            contested: [],
+        })
+        expect(result.acceptanceConflicts).toEqual([])
+        expect(d8Violations(built)).toEqual([
+            expect.objectContaining({
+                premiseId: built.premiseIds[0],
+                expressionId: childOf(
+                    built,
+                    built.premiseIds[0],
+                    built.rootIds[0],
+                    1
+                ),
+            }),
+        ])
+    })
+
+    it("a premise with a compound consequent infers nothing even when it fires", () => {
+        const built = buildArgument({
+            conclusion: v("C"),
+            premises: [implies(v("A"), and(v("B"), v("C")))],
+        })
+        const result = evaluate(built, { A: true })
+        expect(outcome(built, result)).toEqual({
+            conclusionTrue: null,
+            assertedByReader: false,
+            reachedWithoutAssertion: false,
+            contested: [],
+        })
+        expect(valueOf(built, result, "B")).toBeNull()
+        expect(result.acceptanceConflicts).toEqual([])
+        expect(d8Violations(built)).toHaveLength(1)
+    })
+
+    it("modus ponens still reaches the conclusion", () => {
+        const built = buildArgument({
+            conclusion: v("Q"),
+            premises: [implies(v("P"), v("Q"))],
+        })
+        const result = evaluate(built, { P: true })
+        expect(outcome(built, result)).toEqual({
+            conclusionTrue: true,
+            assertedByReader: false,
+            reachedWithoutAssertion: true,
+            contested: [],
+        })
+        expect(result.acceptanceConflicts).toEqual([])
+        expect(d8Violations(built)).toEqual([])
+    })
+
+    it("a rejected premise is struck and lists no conflict", () => {
+        const built = buildArgument({
+            conclusion: v("Q"),
+            premises: [and(v("Q"), v("R"))],
+        })
+        const result = evaluate(
+            built,
+            {},
+            wholePremise(built, built.premiseIds, "rejected")
+        )
+        expect(outcome(built, result)).toEqual({
+            conclusionTrue: null,
+            assertedByReader: false,
+            reachedWithoutAssertion: false,
+            contested: [],
+        })
+        expect(result.struckPremiseIds).toEqual(built.premiseIds)
+        expect(result.acceptanceConflicts).toEqual([])
+        expect(d8Violations(built)).toEqual([])
+    })
+
+    it("an inference never overrides the reader's value; the conflict is listed", () => {
+        const built = buildArgument({
+            conclusion: v("B"),
+            premises: [implies(v("A"), v("B"))],
+        })
+        const result = evaluate(built, { A: true, B: false })
+        expect(outcome(built, result)).toEqual({
+            conclusionTrue: false,
+            assertedByReader: true,
+            reachedWithoutAssertion: true,
+            contested: [],
+        })
+        expect(result.supportingPremises?.[0].rootValue).toBe(false)
+        expect(result.acceptanceConflicts).toEqual([
+            {
+                kind: "assignmentContradicted",
+                premiseId: built.premiseIds[0],
+                expressionId: built.rootIds[0],
+                variableId: built.variableId("B"),
+                assignedValue: false,
+                inferredValue: true,
+            },
+        ])
+        expect(d8Violations(built)).toEqual([])
+    })
+
+    it("an accepted disjunction does not infer its other operand", () => {
+        const built = buildArgument({
+            conclusion: v("Q"),
+            premises: [or(v("P"), v("Q"))],
+        })
+        const result = evaluate(built, { P: false })
+        expect(outcome(built, result)).toEqual({
+            conclusionTrue: null,
+            assertedByReader: false,
+            reachedWithoutAssertion: false,
+            contested: [],
+        })
+        expect(result.acceptanceConflicts).toEqual([])
+        expect(result.claimAttribution).toBeUndefined()
+        expect(d8Violations(built)).toEqual([])
+    })
+
+    it("an accepted exclusive disjunction does not infer its other operand", () => {
+        const built = buildArgument({
+            conclusion: v("Q"),
+            premises: [xor(v("P"), v("Q"))],
+        })
+        const result = evaluate(built, { P: false })
+        expect(outcome(built, result)).toEqual({
+            conclusionTrue: null,
+            assertedByReader: false,
+            reachedWithoutAssertion: false,
+            contested: [],
+        })
+        expect(result.acceptanceConflicts).toEqual([])
+        expect(result.claimAttribution).toBeUndefined()
+        expect(d8Violations(built)).toEqual([])
+    })
+
+    it("an accepted disjunction the reader's values make false is listed, not contested", () => {
+        const built = buildArgument({
+            conclusion: v("Q"),
+            premises: [or(v("P"), v("Q"))],
+        })
+        const result = evaluate(built, { P: false, Q: false })
+        expect(outcome(built, result)).toEqual({
+            conclusionTrue: false,
+            assertedByReader: true,
+            reachedWithoutAssertion: false,
+            contested: [],
+        })
+        expect(result.acceptanceConflicts).toEqual([
+            {
+                kind: "acceptedPremiseFalse",
+                premiseId: built.premiseIds[0],
+                expressionId: built.rootIds[0],
+            },
+        ])
+        expect(result.claimAttribution).toBeUndefined()
+        expect(d8Violations(built)).toEqual([])
+    })
+
+    it("a negated consequent gives its variable the opposite value", () => {
+        const built = buildArgument({
+            conclusion: not(v("C")),
+            premises: [implies(v("A"), not(v("C")))],
+        })
+        const result = evaluate(built, { A: true })
+        expect(outcome(built, result)).toEqual({
+            conclusionTrue: true,
+            assertedByReader: false,
+            reachedWithoutAssertion: true,
+            contested: [],
+        })
+        expect(valueOf(built, result, "C")).toBe(false)
+        expect(result.acceptanceConflicts).toEqual([])
+        expect(d8Violations(built)).toEqual([])
+    })
+
+    it("a contradictory premise set infers nothing until the contradiction is rejected", () => {
+        const built = buildArgument({
+            conclusion: v("Q"),
+            premises: [implies(v("P"), v("Q")), v("P"), not(v("P"))],
+        })
+        const suppressed = evaluate(built, { P: true })
+        expect(outcome(built, suppressed)).toEqual({
+            conclusionTrue: null,
+            assertedByReader: false,
+            reachedWithoutAssertion: false,
+            contested: [],
+        })
+        expect(suppressed.acceptanceConflicts).toEqual([])
+
+        const rejected = evaluate(
+            built,
+            { P: true },
+            { ...acceptEverything(built), [built.rootIds[2]]: "rejected" }
+        )
+        expect(outcome(built, rejected)).toEqual({
+            conclusionTrue: true,
+            assertedByReader: false,
+            reachedWithoutAssertion: true,
+            contested: [],
+        })
+        expect(rejected.acceptanceConflicts).toEqual([])
+        expect(d8Violations(built)).toEqual([])
+    })
+
+    it("a rejected relationship between two true claims is struck, and the conclusion is the reader's", () => {
+        const built = buildArgument({
+            conclusion: v("B"),
+            premises: [implies(v("A"), v("B"))],
+        })
+        const result = evaluate(
+            built,
+            { A: true, B: true },
+            wholePremise(built, built.premiseIds, "rejected")
+        )
+        expect(outcome(built, result)).toEqual({
+            conclusionTrue: true,
+            assertedByReader: true,
+            reachedWithoutAssertion: false,
+            contested: [],
+        })
+        expect(result.struckPremiseIds).toEqual(built.premiseIds)
+        expect(result.survivingSupportingPremiseCount).toBe(0)
+        expect(result.acceptanceConflicts).toEqual([])
+        expect(d8Violations(built)).toEqual([])
+    })
+
+    it("a chain infers forward and lists the reader's value it disagrees with", () => {
+        const built = buildArgument({
+            conclusion: v("Q"),
+            premises: [implies(v("P"), v("Q")), implies(v("Q"), v("R"))],
+        })
+        const result = evaluate(built, { P: true, R: false })
+        expect(outcome(built, result)).toEqual({
+            conclusionTrue: true,
+            assertedByReader: false,
+            reachedWithoutAssertion: true,
+            contested: [],
+        })
+        expect(result.acceptanceConflicts).toEqual([
+            {
+                kind: "assignmentContradicted",
+                premiseId: built.premiseIds[1],
+                expressionId: built.rootIds[1],
+                variableId: built.variableId("R"),
+                assignedValue: false,
+                inferredValue: true,
+            },
+        ])
+        expect(d8Violations(built)).toEqual([])
+    })
+
+    it("an accepted conditional does not make its compound antecedent true", () => {
+        const built = buildArgument({
+            conclusion: v("C"),
+            premises: [implies(and(v("A"), v("B")), v("C"))],
+        })
+        const result = evaluate(built, {})
+        expect(outcome(built, result)).toEqual({
+            conclusionTrue: null,
+            assertedByReader: false,
+            reachedWithoutAssertion: false,
+            contested: [],
+        })
+        expect(result.acceptanceConflicts).toEqual([])
+        expect(d8Violations(built)).toEqual([])
+    })
+
+    it("two inferences that fill one unknown variable both ways contest it", () => {
+        const built = buildArgument({
+            conclusion: v("C"),
+            premises: [implies(v("A"), v("C")), implies(v("A"), not(v("C")))],
+        })
+        const result = evaluate(built, { A: true })
+        expect(outcome(built, result)).toEqual({
+            conclusionTrue: CONTESTED,
+            assertedByReader: false,
+            reachedWithoutAssertion: false,
+            contested: ["C"],
+        })
+        expect(result.acceptanceConflicts).toEqual([])
+        expect(d8Violations(built)).toEqual([])
+    })
+
+    it("a biconditional carries its left side's value to the right", () => {
+        const built = buildArgument({
+            conclusion: v("B"),
+            premises: [iff(v("A"), v("B"))],
+        })
+        expect(outcome(built, evaluate(built, { A: true }))).toEqual({
+            conclusionTrue: true,
+            assertedByReader: false,
+            reachedWithoutAssertion: true,
+            contested: [],
+        })
+        const leftFalse = evaluate(built, { A: false })
+        expect(outcome(built, leftFalse)).toEqual({
+            conclusionTrue: false,
+            assertedByReader: false,
+            reachedWithoutAssertion: false,
+            contested: [],
+        })
+        expect(leftFalse.acceptanceConflicts).toEqual([])
+        expect(d8Violations(built)).toEqual([])
+    })
+
+    it("a biconditional does not carry its right side back; the unresolved left side is listed", () => {
+        const built = buildArgument({
+            conclusion: v("A"),
+            premises: [iff(v("A"), v("B"))],
+        })
+        const result = evaluate(built, { B: true })
+        expect(outcome(built, result)).toEqual({
+            conclusionTrue: null,
+            assertedByReader: false,
+            reachedWithoutAssertion: false,
+            contested: [],
+        })
+        expect(result.acceptanceConflicts).toEqual([
+            {
+                kind: "antecedentUnresolved",
+                premiseId: built.premiseIds[0],
+                expressionId: childOf(
+                    built,
+                    built.premiseIds[0],
+                    built.rootIds[0]
+                ),
+                variableId: built.variableId("A"),
+                neededValue: true,
+            },
+        ])
+        expect(d8Violations(built)).toEqual([])
+    })
+
+    it("a false consequent does not make the antecedent false; the unresolved antecedent is listed", () => {
+        const built = buildArgument({
+            conclusion: v("A"),
+            premises: [implies(v("A"), v("B"))],
+        })
+        const result = evaluate(built, { B: false })
+        expect(outcome(built, result)).toEqual({
+            conclusionTrue: null,
+            assertedByReader: false,
+            reachedWithoutAssertion: false,
+            contested: [],
+        })
+        expect(result.acceptanceConflicts).toEqual([
+            {
+                kind: "antecedentUnresolved",
+                premiseId: built.premiseIds[0],
+                expressionId: childOf(
+                    built,
+                    built.premiseIds[0],
+                    built.rootIds[0]
+                ),
+                variableId: built.variableId("A"),
+                neededValue: false,
+            },
+        ])
+        expect(d8Violations(built)).toEqual([])
+    })
+
+    it("an unresolved compound antecedent is one entry naming the whole left side", () => {
+        const built = buildArgument({
+            conclusion: v("B"),
+            premises: [implies(and(v("A"), v("C")), v("B"))],
+        })
+        const result = evaluate(built, { B: false })
+        expect(outcome(built, result)).toEqual({
+            conclusionTrue: false,
+            assertedByReader: true,
+            reachedWithoutAssertion: false,
+            contested: [],
+        })
+        expect(result.acceptanceConflicts).toStrictEqual([
+            {
+                kind: "antecedentUnresolved",
+                premiseId: built.premiseIds[0],
+                expressionId: childOf(
+                    built,
+                    built.premiseIds[0],
+                    built.rootIds[0]
+                ),
+                neededValue: false,
+            },
+        ])
+        expect(d8Violations(built)).toEqual([])
+    })
+})
+
+describe("an accepted step that is not a conditional derives nothing", () => {
+    /**
+     * Evaluate twice, with and without one operator's acceptance on top of
+     * `baseline`, and require the acceptance to change nothing.
+     */
+    function expectAcceptanceDerivesNothing(
+        input: TBuildArgumentInput,
+        reader: TReader,
+        pickOperator: (built: TBuiltArgument) => string,
+        baseline: (built: TBuiltArgument) => TDecisions = () => ({})
+    ): void {
+        const built = buildArgument(input)
+        const operatorId = pickOperator(built)
+        const without = evaluate(built, reader, baseline(built))
+        const withAcceptance = evaluate(built, reader, {
+            ...baseline(built),
+            [operatorId]: "accepted",
+        })
+        expect(withAcceptance.propagatedVariableValues).toEqual(
+            without.propagatedVariableValues
+        )
+        const namedSteps = Object.values(
+            withAcceptance.variableProvenance ?? {}
+        ).flatMap((entry) => [
+            ...(entry.derivedBy ? [entry.derivedBy] : []),
+            ...(entry.contestedBy ?? []),
+        ])
+        expect(namedSteps.map((step) => step.expressionId)).not.toContain(
+            operatorId
+        )
+    }
+
+    const rootOf = (built: TBuiltArgument): string => built.rootIds[0]
+    const antecedentOf = (built: TBuiltArgument): string =>
+        childOf(built, built.premiseIds[0], built.rootIds[0])
+    const secondOperandOf = (built: TBuiltArgument): string =>
+        childOf(built, built.premiseIds[0], built.rootIds[0], 1)
+    const acceptRoot = (built: TBuiltArgument): TDecisions => ({
+        [built.rootIds[0]]: "accepted",
+    })
+
+    const shapes: { name: string; tree: TNode; reader: TReader }[] = [
+        { name: "not", tree: not(v("A")), reader: {} },
+        { name: "and", tree: and(v("A"), v("B")), reader: {} },
+        { name: "or", tree: or(v("A"), v("B")), reader: { A: false } },
+        { name: "xor", tree: xor(v("A"), v("B")), reader: { A: false } },
+    ]
+
+    for (const shape of shapes) {
+        it(`at a premise root: ${shape.name}`, () => {
+            expectAcceptanceDerivesNothing(
+                { conclusion: v("Z"), premises: [shape.tree] },
+                shape.reader,
+                rootOf
+            )
+        })
+
+        it(`nested in an accepted conditional's antecedent: ${shape.name}`, () => {
+            expectAcceptanceDerivesNothing(
+                {
+                    conclusion: v("C"),
+                    premises: [implies(shape.tree, v("C"))],
+                },
+                shape.reader,
+                antecedentOf,
+                acceptRoot
+            )
+        })
+
+        it(`nested under an accepted conjunction: ${shape.name}`, () => {
+            expectAcceptanceDerivesNothing(
+                {
+                    conclusion: v("Z"),
+                    premises: [and(v("D"), shape.tree)],
+                },
+                shape.reader,
+                secondOperandOf,
+                acceptRoot
+            )
+        })
+    }
+})
+
+describe("inference runs left to right only", () => {
+    it("a false consequent derives nothing for the antecedent", () => {
+        const built = buildArgument({
+            conclusion: v("Z"),
+            premises: [implies(v("A"), v("B"))],
+        })
+        const result = evaluate(built, { B: false })
+        expect(valueOf(built, result, "A")).toBeNull()
+    })
+
+    for (const value of [true, false]) {
+        it(`a biconditional's right side set ${String(value)} derives nothing for its left`, () => {
+            const built = buildArgument({
+                conclusion: v("Z"),
+                premises: [iff(v("A"), v("B"))],
+            })
+            const result = evaluate(built, { B: value })
+            expect(valueOf(built, result, "A")).toBeNull()
+        })
+
+        it(`a biconditional gives its right side the left side's ${String(value)}`, () => {
+            const built = buildArgument({
+                conclusion: v("Z"),
+                premises: [iff(v("A"), v("B"))],
+            })
+            const result = evaluate(built, { A: value })
+            expect(valueOf(built, result, "B")).toBe(value)
+            expect(
+                result.variableProvenance?.[built.variableId("B")]
+            ).toMatchObject({ origin: "derived" })
+        })
+
+        it(`a biconditional with a negated right side gives it the opposite of ${String(value)}`, () => {
+            const built = buildArgument({
+                conclusion: v("Z"),
+                premises: [iff(v("A"), not(v("B")))],
+            })
+            const result = evaluate(built, { A: value })
+            expect(valueOf(built, result, "B")).toBe(!value)
+        })
+    }
+})
+
+/** Inputs whose reader values an accepted premise disagrees with. */
+const readerConflictInputs: {
+    name: string
+    input: TBuildArgumentInput
+    reader: TReader
+}[] = [
+    {
+        name: "an accepted conjunction made false",
+        input: {
+            conclusion: v("Q"),
+            premises: [and(not(v("C")), v("Q"))],
+        },
+        reader: { C: true },
+    },
+    {
+        name: "a conditional whose consequent the reader set false",
+        input: { conclusion: v("B"), premises: [implies(v("A"), v("B"))] },
+        reader: { A: true, B: false },
+    },
+    {
+        name: "a disjunction with both operands false",
+        input: { conclusion: v("Q"), premises: [or(v("P"), v("Q"))] },
+        reader: { P: false, Q: false },
+    },
+    {
+        name: "a chain whose last value the reader set false",
+        input: {
+            conclusion: v("Q"),
+            premises: [implies(v("P"), v("Q")), implies(v("Q"), v("R"))],
+        },
+        reader: { P: true, R: false },
+    },
+    {
+        name: "a conditional with an unknown antecedent and a false consequent",
+        input: { conclusion: v("A"), premises: [implies(v("A"), v("B"))] },
+        reader: { B: false },
+    },
+    {
+        name: "a compound antecedent with a false consequent",
+        input: {
+            conclusion: v("B"),
+            premises: [implies(and(v("A"), v("C")), v("B"))],
+        },
+        reader: { B: false },
+    },
+]
+
+describe("inference never changes a value the reader assigned", () => {
+    for (const { name, input, reader } of readerConflictInputs) {
+        it(name, () => {
+            const built = buildArgument(input)
+            const result = evaluate(built, reader)
+            for (const [claim, value] of Object.entries(reader)) {
+                const variableId = built.variableId(claim)
+                expect(result.propagatedVariableValues?.[variableId]).toBe(
+                    value
+                )
+                expect(result.variableProvenance?.[variableId].origin).toBe(
+                    "asserted"
+                )
+                expect(result.contestedVariableIds).not.toContain(variableId)
+            }
+        })
+    }
+
+    it("an explicit unknown from the reader is filled by inference", () => {
+        const built = buildArgument({
+            conclusion: v("Q"),
+            premises: [implies(v("P"), v("Q"))],
+        })
+        const result = evaluate(built, { P: true, Q: null })
+        expect(valueOf(built, result, "Q")).toBe(true)
+        expect(result.variableProvenance?.[built.variableId("Q")].origin).toBe(
+            "derived"
+        )
+    })
+})
+
+describe("conflicts between the reader and an accepted premise", () => {
+    it("are present when diagnostics and expression values are both off", () => {
+        const built = buildArgument({
+            conclusion: v("B"),
+            premises: [implies(v("A"), v("B"))],
+        })
+        const options = {
+            includeDiagnostics: false,
+            includeExpressionValues: false,
+        }
+        const conflicting = evaluate(
+            built,
+            { A: true, B: false },
+            acceptEverything(built),
+            options
+        )
+        expect(conflicting.acceptanceConflicts).toHaveLength(1)
+        const clean = evaluate(
+            built,
+            { A: true },
+            acceptEverything(built),
+            options
+        )
+        expect(clean.acceptanceConflicts).toEqual([])
+    })
+
+    it("are reported for a biconditional whose right side the reader set the other way", () => {
+        const built = buildArgument({
+            conclusion: v("B"),
+            premises: [iff(v("A"), v("B"))],
+        })
+        const result = evaluate(built, { A: false, B: true })
+        expect(result.acceptanceConflicts).toEqual([
+            {
+                kind: "assignmentContradicted",
+                premiseId: built.premiseIds[0],
+                expressionId: built.rootIds[0],
+                variableId: built.variableId("B"),
+                assignedValue: true,
+                inferredValue: false,
+            },
+        ])
+    })
+
+    it("report the value written through a negated consequent", () => {
+        const built = buildArgument({
+            conclusion: v("B"),
+            premises: [implies(v("A"), not(v("B")))],
+        })
+        const result = evaluate(built, { A: true, B: true })
+        expect(result.acceptanceConflicts).toEqual([
+            {
+                kind: "assignmentContradicted",
+                premiseId: built.premiseIds[0],
+                expressionId: built.rootIds[0],
+                variableId: built.variableId("B"),
+                assignedValue: true,
+                inferredValue: false,
+            },
+        ])
+        expect(valueOf(built, result, "B")).toBe(true)
+    })
+
+    it("list a false conditional whose consequent cannot be inferred into", () => {
+        const built = buildArgument({
+            conclusion: v("Z"),
+            premises: [implies(v("A"), and(v("B"), v("C")))],
+        })
+        const result = evaluate(built, { A: true, B: false })
+        expect(result.acceptanceConflicts).toEqual([
+            {
+                kind: "acceptedPremiseFalse",
+                premiseId: built.premiseIds[0],
+                expressionId: built.rootIds[0],
+            },
+        ])
+    })
+
+    it("leave out a struck premise", () => {
+        const built = buildArgument({
+            conclusion: v("B"),
+            premises: [implies(v("A"), v("B"))],
+        })
+        const result = evaluate(
+            built,
+            { A: true, B: false },
+            wholePremise(built, built.premiseIds, "rejected")
+        )
+        expect(result.struckPremiseIds).toEqual(built.premiseIds)
+        expect(result.acceptanceConflicts).toEqual([])
+    })
+
+    it("leave out a premise whose root is undecided, even with a nested operator accepted", () => {
+        const built = buildArgument({
+            conclusion: v("B"),
+            premises: [implies(and(v("A"), v("C")), v("B"))],
+        })
+        const nestedAnd = childOf(built, built.premiseIds[0], built.rootIds[0])
+        const result = evaluate(
+            built,
+            { A: true, C: true, B: false },
+            { [nestedAnd]: "accepted" }
+        )
+        expect(result.supportingPremises?.[0].rootValue).toBe(false)
+        expect(result.acceptanceConflicts).toEqual([])
+    })
+
+    it("leave out a consequent two inferences contest", () => {
+        const built = buildArgument({
+            conclusion: v("C"),
+            premises: [
+                implies(v("A"), v("C")),
+                implies(v("A"), not(v("C"))),
+                implies(v("X"), v("C")),
+            ],
+        })
+        const result = evaluate(built, { A: true })
+        expect(result.contestedVariableIds).toEqual([built.variableId("C")])
+        expect(result.acceptanceConflicts).toEqual([])
+    })
+
+    it("are sorted by premise", () => {
+        for (let run = 0; run < 20; run++) {
+            const built = buildArgument({
+                conclusion: v("Z"),
+                premises: [
+                    implies(v("A"), v("B")),
+                    implies(v("C"), v("D")),
+                    or(v("E"), v("F")),
+                ],
+            })
+            const result = evaluate(built, {
+                A: true,
+                B: false,
+                D: false,
+                E: false,
+                F: false,
+            })
+            const premiseIds = (result.acceptanceConflicts ?? []).map(
+                (conflict) => conflict.premiseId
+            )
+            expect(premiseIds).toHaveLength(3)
+            expect(premiseIds).toEqual([...premiseIds].sort())
+        }
+    })
+
+    it("are still reported when a contradictory premise set suppresses inference", () => {
+        const built = buildArgument({
+            conclusion: v("Q"),
+            premises: [
+                implies(v("P"), v("Q")),
+                v("P"),
+                not(v("P")),
+                implies(v("A"), v("B")),
+            ],
+        })
+        const result = evaluate(built, { P: true, A: true, B: false })
+        expect(result.premiseSetSatisfiable).toBe(false)
+        expect(result.acceptanceConflicts).toEqual([
+            {
+                kind: "assignmentContradicted",
+                premiseId: built.premiseIds[3],
+                expressionId: built.rootIds[3],
+                variableId: built.variableId("B"),
+                assignedValue: false,
+                inferredValue: true,
+            },
+        ])
+    })
+})
+
+describe("the closure gives one answer whatever the order", () => {
+    /** Everything a result says, keyed by claim name and premise position. */
+    function namedSummary(
+        built: TBuiltArgument,
+        result: TCoreArgumentEvaluationResult,
+        premiseLabels: string[]
+    ): string {
+        const labelOfPremise = new Map(
+            built.premiseIds.map((id, index) => [id, premiseLabels[index]])
+        )
+        const labelOfExpression = (premiseId: string, id: string): string => {
+            const premise = built.engine.getPremise(premiseId)!
+            const path: number[] = []
+            let cursor = premise
+                .getExpressions()
+                .find((expression) => expression.id === id)
+            while (cursor !== undefined && cursor.parentId !== null) {
+                path.unshift(cursor.position)
+                const parentId = cursor.parentId
+                cursor = premise
+                    .getExpressions()
+                    .find((expression) => expression.id === parentId)
+            }
+            return `${labelOfPremise.get(premiseId)}@${path.join(".")}`
+        }
+        // Variable ids are random, so key the values by name in name order.
+        const values = Object.fromEntries(
+            Object.entries(result.variableProvenance ?? {})
+                .sort(([a], [b]) =>
+                    nameOf(built, a).localeCompare(nameOf(built, b))
+                )
+                .map(([id, entry]) => [
+                    nameOf(built, id),
+                    {
+                        value: entry.value,
+                        origin: entry.origin,
+                        steps: [
+                            ...(entry.derivedBy ? [entry.derivedBy] : []),
+                            ...(entry.contestedBy ?? []),
+                        ]
+                            .map((step) =>
+                                labelOfExpression(
+                                    step.premiseId,
+                                    step.expressionId
+                                )
+                            )
+                            .sort(),
+                    },
+                ])
+        )
+        const conflicts = (result.acceptanceConflicts ?? [])
+            .map((conflict) =>
+                JSON.stringify({
+                    ...conflict,
+                    premiseId: labelOfPremise.get(conflict.premiseId),
+                    expressionId: labelOfExpression(
+                        conflict.premiseId,
+                        conflict.expressionId
+                    ),
+                    ...("variableId" in conflict &&
+                    conflict.variableId !== undefined
+                        ? { variableId: nameOf(built, conflict.variableId) }
+                        : {}),
+                })
+            )
+            .sort()
+        return JSON.stringify({
+            ...outcome(built, result),
+            values,
+            conflicts,
+        })
+    }
+
+    const inputs: {
+        name: string
+        input: TBuildArgumentInput
+        reader: TReader
+    }[] = [
+        ...readerConflictInputs,
+        {
+            name: "a biconditional with its right side set",
+            input: { conclusion: v("A"), premises: [iff(v("A"), v("B"))] },
+            reader: { B: true },
+        },
+        {
+            name: "a biconditional with a negated right side",
+            input: {
+                conclusion: v("Z"),
+                premises: [iff(v("A"), not(v("B")))],
+            },
+            reader: { A: true },
+        },
+        {
+            name: "an explicit unknown filled by inference",
+            input: { conclusion: v("Q"), premises: [implies(v("P"), v("Q"))] },
+            reader: { P: true, Q: null },
+        },
+        {
+            name: "two inferences filling one variable both ways",
+            input: {
+                conclusion: v("C"),
+                premises: [
+                    implies(v("A"), v("C")),
+                    implies(v("A"), not(v("C"))),
+                ],
+            },
+            reader: { A: true },
+        },
+    ]
+
+    for (const { name, input, reader } of inputs) {
+        it(name, () => {
+            const premises = input.premises ?? []
+            const labels = premises.map((_, index) => `p${index}`)
+            const summaries = new Set<string>()
+            for (let run = 0; run < 300; run++) {
+                const built = buildArgument(input)
+                summaries.add(
+                    namedSummary(built, evaluate(built, reader), labels)
+                )
+            }
+            const reversed = buildArgument({
+                ...input,
+                premises: [...premises].reverse(),
+            })
+            summaries.add(
+                namedSummary(
+                    reversed,
+                    evaluate(reversed, reader),
+                    [...labels].reverse()
+                )
+            )
+            expect([...summaries]).toHaveLength(1)
+        })
+    }
+})
+
+describe("claim attribution needs an inference", () => {
+    const build = () =>
+        buildArgument({
+            conclusion: v("Q"),
+            premises: [and(v("Q"), v("R")), implies(v("P"), v("Q"))],
+        })
+
+    it("is omitted when only a non-conditional step is accepted", () => {
+        const built = build()
+        const result = evaluate(
+            built,
+            { Q: true },
+            { [built.rootIds[0]]: "accepted" }
+        )
+        expect(result.claimAttribution).toBeUndefined()
+    })
+
+    it("is present once a conditional is accepted too", () => {
+        const built = build()
+        const result = evaluate(
+            built,
+            { Q: true },
+            {
+                [built.rootIds[0]]: "accepted",
+                [built.rootIds[1]]: "accepted",
+            }
+        )
+        expect(result.claimAttribution).toBeDefined()
+    })
+})

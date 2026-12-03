@@ -1398,7 +1398,7 @@ describe("merging carried values with the reader's own input", () => {
         expect(merged.collisions).toEqual([])
     })
 
-    it("a carried value the argument's accepted steps contradict comes out contested", () => {
+    it("a carried value the argument's accepted steps contradict stands, and the conflict is listed", () => {
         const { t, carried } = contradictC()
         const merged = mergeCarriedInput(
             {
@@ -1411,7 +1411,19 @@ describe("merging carried values with the reader's own input", () => {
             variables: merged.variables,
             operatorAssignments: merged.operatorAssignments,
         })
-        expect(result.contestedVariableIds).toContain(t.variable("C"))
+        // A carried value is the reader's assertion, and inference never
+        // changes a value the reader assigned.
+        expect(result.assignment?.variables[t.variable("C")]).toBe(false)
+        expect(result.contestedVariableIds).toEqual([])
+        expect(result.acceptanceConflicts).toEqual([
+            expect.objectContaining({
+                kind: "assignmentContradicted",
+                expressionId: t.expr("mc"),
+                variableId: t.variable("C"),
+                assignedValue: false,
+                inferredValue: true,
+            }),
+        ])
     })
 
     it("keeps the reader's operator decision on a collision", () => {

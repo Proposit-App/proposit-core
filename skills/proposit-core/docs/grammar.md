@@ -64,6 +64,7 @@ Rule codes are stable: store and match on them freely. `E-2` is not used.
 | `D-3`         | An antecedent does not mix citations and axioms                                                                                                     |
 | `D-4`–`D-5`   | Axiom- and citation-bound variables appear only in a derivation premise's antecedent                                                                |
 | `D-6`         | A derivation premise is not the conclusion                                                                                                          |
+| `D-8`         | The right side of an `implies` or `iff` is a variable or a negated variable, so the premise can infer (derivation premises are left to `D-1`)       |
 | `P-1`         | A `formula` sits between an operator and a non-`not` operator child                                                                                 |
 | `P-2`         | No `not(not(x))`                                                                                                                                    |
 | `P-3`         | A `formula` wraps an operator                                                                                                                       |

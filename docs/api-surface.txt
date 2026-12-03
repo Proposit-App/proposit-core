@@ -5161,6 +5161,20 @@ Property lib.TConversation.lastResponseId
 Property lib.TConversation.tokenUsage
 Property lib.TConversation.turn.opts.branchFrom
 Property lib.TConversation.turn.opts.onComplete
+Property lib.TCoreAcceptanceConflict.assignedValue
+Property lib.TCoreAcceptanceConflict.expressionId
+Property lib.TCoreAcceptanceConflict.expressionId
+Property lib.TCoreAcceptanceConflict.expressionId
+Property lib.TCoreAcceptanceConflict.inferredValue
+Property lib.TCoreAcceptanceConflict.kind
+Property lib.TCoreAcceptanceConflict.kind
+Property lib.TCoreAcceptanceConflict.kind
+Property lib.TCoreAcceptanceConflict.neededValue
+Property lib.TCoreAcceptanceConflict.premiseId
+Property lib.TCoreAcceptanceConflict.premiseId
+Property lib.TCoreAcceptanceConflict.premiseId
+Property lib.TCoreAcceptanceConflict.variableId
+Property lib.TCoreAcceptanceConflict.variableId
 Property lib.TCoreArgumentDiff.argument
 Property lib.TCoreArgumentDiff.premises
 Property lib.TCoreArgumentDiff.roles
@@ -5172,6 +5186,7 @@ Property lib.TCoreArgumentEvaluationOptions.premiseSetSatisfiable
 Property lib.TCoreArgumentEvaluationOptions.satisfiabilityForcedTrueVariableIds
 Property lib.TCoreArgumentEvaluationOptions.strictUnknownAssignmentKeys
 Property lib.TCoreArgumentEvaluationOptions.validateFirst
+Property lib.TCoreArgumentEvaluationResult.acceptanceConflicts
 Property lib.TCoreArgumentEvaluationResult.assignment
 Property lib.TCoreArgumentEvaluationResult.claimAttribution
 Property lib.TCoreArgumentEvaluationResult.conclusion
@@ -6637,6 +6652,7 @@ TypeAlias lib.TClaimLibrarySnapshot
 TypeAlias lib.TCodePointIndex
 TypeAlias lib.TColumnReference
 TypeAlias lib.TConversation
+TypeAlias lib.TCoreAcceptanceConflict
 TypeAlias lib.TCoreAnalysisFile
 TypeAlias lib.TCoreArgument
 TypeAlias lib.TCoreArgumentForkRecord
