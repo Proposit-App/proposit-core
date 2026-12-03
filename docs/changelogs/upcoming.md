@@ -86,9 +86,10 @@
   the premise engines live when they began (`livePremises`) and prefer them,
   so an edit that removed or re-created a premise restores the caller's
   object. The variable store is now reset with the configuration the
-  constructor gives it (including `generateId`), which a JSON-round-tripped
-  snapshot had lacked, so the restored `snapshot()` equals the one
-  `fromSnapshot` builds. Tests: new `test/core/rollback.test.ts`.
+  constructor gives it, so the restored `snapshot()` equals the one
+  `fromSnapshot` builds. Its `generateId` is the snapshot's own where the
+  snapshot carries one, as each premise's is; only a snapshot without one
+  (for example one that went through JSON) gets the engine's. Tests: new `test/core/rollback.test.ts`.
 - `ArgumentEngine.removePremise` detaches the removed `PremiseEngine`;
   editing it used to succeed and leave `expressionIndex` naming a premise
   the argument no longer held.

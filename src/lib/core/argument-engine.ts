@@ -2865,27 +2865,35 @@ export class ArgumentEngine<
                 snapshot.config?.checksumConfig
             )
             this.positionConfig = snapshot.config?.positionConfig
-            // The same configuration the constructor gives a new store, so
-            // the result matches what `fromSnapshot` builds.
+            // The configuration the constructor gives a new store, so the
+            // result matches what `fromSnapshot` builds. The id generator, here
+            // and for each premise below, is the snapshot's own where it
+            // carries one; a snapshot that went through JSON has none, so the
+            // engine's own is used.
             this.variables.resetFromSnapshot({
                 variables: snapshot.variables.variables,
                 config: {
                     checksumConfig: this.checksumConfig,
                     positionConfig: this.positionConfig,
-                    generateId: this.generateId,
+                    generateId:
+                        snapshot.variables.config?.generateId ??
+                        this.generateId,
                 },
             })
             this.expressionIndex.clear()
             this.premises = new Map()
             for (const premiseSnap of snapshot.premises) {
                 const existing = reused.get(premiseSnap.premise.id)
+                const premiseGenerateId =
+                    premiseSnap.config?.generateId ?? this.generateId
                 let pe: PremiseEngine<TArg, TPremise, TExpr, TVar>
                 if (existing) {
                     existing.resetFromSnapshot(
                         premiseSnap,
                         this.argument,
                         this.variables,
-                        this.expressionIndex
+                        this.expressionIndex,
+                        premiseGenerateId
                     )
                     pe = existing
                 } else {
@@ -2898,7 +2906,8 @@ export class ArgumentEngine<
                         premiseSnap,
                         this.argument,
                         this.variables,
-                        this.expressionIndex
+                        this.expressionIndex,
+                        premiseGenerateId
                     )
                 }
                 this.premises.set(pe.getId(), pe)
