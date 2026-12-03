@@ -43,6 +43,20 @@
 - `ArgumentEngine.withValidation` and `PremiseEngine.withValidation` undo on
   every error, including an `InvariantViolationError` from a nested edit;
   both had rethrown that one without restoring.
+- A failed premise edit also restores the other premises normalization
+  changed during it, and a failed `ArgumentEngine.normalize()` restores every
+  premise. Each nested premise edit already copied its own premise; the new
+  private `ArgumentEngine.undoingPremisesOnError` keeps the first such copy
+  per premise until the outer edit ends, so nothing more is copied. Calls
+  nest: an edit a subscriber makes during another is undone on its own when
+  it fails. `PremiseEngine.withValidation` hands its edit and its undo to the
+  argument through the new `@internal` `setEditScope`, and now also undoes
+  when the check after the edit throws rather than reporting violations.
+  The undo runs with notifications held, so subscribers are notified once,
+  after every premise is back. An `ArgumentEngine` edit a subscriber makes
+  during a premise edit keeps no copies, because its variable changes are not
+  undone either. Tests: `test/core/rollback.test.ts` ("a failed premise edit
+  restores the other premises").
 - `PremiseEngine.restoreFromPremiseSnapshot` now calls `markDirty()`, so a
   failed premise edit no longer leaves cached checksums describing the
   refused state.

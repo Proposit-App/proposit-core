@@ -24,48 +24,28 @@ are recorded for the implement round, and criteria 8 and 9 pass.
 
 ## Step 2: keep and restore the copies
 
+Rewritten to match what was built; the spec's Design says why it changed.
+
 `PE`:
 
-1. Add a private field `editScope?: <T>(undo: () => void, edit: () => T) => T`
-   and an `@internal` `setEditScope` beside `setOnMutate`. Clear the field in
-   `detach` (`PE:198`).
-2. In `withValidation` (`PE:326`), move everything from
-   `this.insideValidation = true` to the end into a local `attempt` function,
-   and end with
-   `return this.editScope ? this.editScope(undo, attempt) : attempt()`.
+1. Add a private field `editScope`, a function given `undo` and `edit`, and an
+   `@internal` `setEditScope` beside `setOnMutate`. Clear the field in `detach`
+   (`PE:198`).
+2. In `withValidation` (`PE:326`), move the edit and its check into a local
+   `edit` function that throws on failure and undoes nothing. Pass it and `undo`
+   to `editScope`; with none set, run `edit` and call `undo` if it throws.
 3. Make `undo` (`PE:333`) return at once when `removedFromArgument` is true.
 
 `AE`:
 
-1. Add a private field
-   `premiseUndos: Map<PremiseEngine<TArg, TPremise, TExpr, TVar>, () => void> | undefined`
-   and a private method:
-
-    ```ts
-    private undoingPremisesOnError<T>(fn: () => T): T {
-        if (this.premiseUndos !== undefined) return fn()
-        const undos = new Map<
-            PremiseEngine<TArg, TPremise, TExpr, TVar>,
-            () => void
-        >()
-        this.premiseUndos = undos
-        try {
-            return fn()
-        } catch (error) {
-            this.holdNotifications(() => {
-                for (const undo of undos.values()) undo()
-            })
-            throw error
-        } finally {
-            this.premiseUndos = undefined
-        }
-    }
-    ```
-
-2. In `wirePremiseEngine` (`AE:424`), call `pe.setEditScope((undo, edit) => …)`:
-   with `premiseUndos` unset, return `this.undoingPremisesOnError(edit)`;
-   otherwise run `edit()`, and only after it succeeds store `undo` for `pe` if
-   none is stored.
+1. Add a private field `premiseUndos`, a map from premise object to how to undo
+   it, and a private method `undoingPremisesOnError(edit, undos)`. It sets
+   `premiseUndos` to `undos` while `edit` runs. On failure it calls every undo
+   with notifications held and rethrows. On success it adds to the enclosing
+   map, if there is one, each premise that map lacks.
+2. In `wirePremiseEngine` (`AE:424`), set the edit scope to call it with a map
+   holding the edited premise's own undo.
+3. In `withValidation` (`AE:594`), clear `premiseUndos` while the edit runs.
 
 Done when criteria 1-4 and 6-9 pass, with every other test.
 

@@ -30,6 +30,12 @@
   had made before that step; it is now undone like any other failure. A
   failed edit made directly on a premise also restores that premise's
   checksums, which had kept describing the refused state.
+- **A failed edit on a premise no longer changes other premises.** In
+  `assistive` behavior, editing one premise also tidies the others. If that
+  tidying failed partway, for example because your `generateId` returned an
+  id already in use, the edit was refused but the premises tidied before the
+  failure stayed changed. They are now restored too, and a call to
+  `normalize()` that fails leaves every premise as it was.
 - **Subscribers hear about a failed edit only if they heard about the
   change.** An edit that was refused before it changed anything, and a
   `rollback` that was itself refused, used to notify subscribers and give

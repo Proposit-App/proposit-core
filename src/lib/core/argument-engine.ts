@@ -302,6 +302,9 @@ export class ArgumentEngine<
     private normalizationChanges:
         | TCoreChangeset<TExpr, TVar, TPremise, TArg>
         | undefined
+    // How to undo each premise changed so far by the premise edit or
+    // `normalize` call now running; undefined when none is.
+    private premiseUndos: Map<object, () => void> | undefined
     private cachedPremisesCollectionChecksum: string | null | undefined
     private cachedVariablesCollectionChecksum: string | null | undefined
     private expressionIndex: Map<string, string>
@@ -430,6 +433,9 @@ export class ArgumentEngine<
             () => new Set(this.variables.toArray().map((v) => v.id))
         )
         this.wireArgumentValidation(pe)
+        pe.setEditScope((undo, edit) =>
+            this.undoingPremisesOnError(edit, new Map([[pe, undo]]))
+        )
         const premiseId = pe.getId()
         pe.setOnMutate(() => {
             this.markDirty()
@@ -439,6 +445,42 @@ export class ArgumentEngine<
         pe.setMutationFollowUp((changes) =>
             this.followUpWithNormalization(changes)
         )
+    }
+
+    /**
+     * Runs `edit`. If it throws, every premise it changed is put back as it
+     * was, subscribers who heard about a change are notified once after
+     * that, and the error is rethrown.
+     *
+     * Every premise edit copies its own premise, so nothing more is copied:
+     * the edits made while `edit` runs hand over how to undo them when they
+     * succeed. Only the first one for each premise is kept, since it holds
+     * the state from before `edit`. `undos` starts with the edited premise's
+     * own, when `edit` is an edit to one premise.
+     */
+    private undoingPremisesOnError<T>(
+        edit: () => T,
+        undos = new Map<object, () => void>()
+    ): T {
+        const enclosing = this.premiseUndos
+        this.premiseUndos = undos
+        let result: T
+        try {
+            result = edit()
+        } catch (error) {
+            this.premiseUndos = enclosing
+            this.holdNotifications(() => {
+                for (const undo of undos.values()) undo()
+            })
+            throw error
+        }
+        this.premiseUndos = enclosing
+        if (enclosing) {
+            for (const [premise, undo] of undos) {
+                if (!enclosing.has(premise)) enclosing.set(premise, undo)
+            }
+        }
+        return result
     }
 
     private wireArgumentValidation(
@@ -600,6 +642,12 @@ export class ArgumentEngine<
             livePremises: new Map(this.premises),
             observed: this.captureObservableState(),
         }
+        // A subscriber can make this edit while a premise edit runs. If that
+        // premise edit then fails, this one's changes to variables are not
+        // undone, so what it changes in premises must not be either: that
+        // could bring back expressions using a variable it removed.
+        const enclosingUndos = this.premiseUndos
+        this.premiseUndos = undefined
         // Suppress PremiseEngine-level validation during ArgumentEngine
         // mutations. The ArgumentEngine will do its own validation at the end.
         this.suppressPremiseValidation()
@@ -621,6 +669,7 @@ export class ArgumentEngine<
             }
             return result
         } finally {
+            this.premiseUndos = enclosingUndos
             this.restorePremiseValidation()
         }
     }
@@ -2346,10 +2395,12 @@ export class ArgumentEngine<
      * or `'permissive'` mode. The engine's `behavior` setting is not
      * mutated by this call.
      *
+     * If it throws, every premise is left as it was before the call.
+     *
      * @since 1.0.0
      */
     public normalize(tier: TGrammarTier = "presentable"): void {
-        normalizeArgument(this, tier)
+        this.undoingPremisesOnError(() => normalizeArgument(this, tier))
     }
 
     // Normalization is reached via `engine.normalize(tier?)`, which

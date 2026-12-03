@@ -38,9 +38,10 @@ import type { TPremiseEngineSnapshot } from "../premise-engine.js"
  * Single-premise expression tree mutations.
  *
  * Every method here throws `DetachedPremiseError` when the premise is
- * detached (see `TPremiseIdentity.detached`). A mutation that throws for any reason is
- * undone completely: the premise, its checksums and the argument's
- * expression index are left as they were before the call.
+ * detached (see `TPremiseIdentity.detached`). A mutation that throws for any
+ * reason is undone completely: the argument's premises (including those
+ * normalization changed), their checksums and the argument's expression
+ * index are left as they were before the call.
  */
 export interface TExpressionMutations<
     TArg extends TCoreArgument = TCoreArgument,

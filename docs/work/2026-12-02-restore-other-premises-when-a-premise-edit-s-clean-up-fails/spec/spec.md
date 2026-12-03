@@ -105,16 +105,27 @@ only added cost is holding the copies until the outer edit ends.
 
 - The first copy is the right one: it holds the state before the outer edit
   touched that premise.
+- Edits nest. A subscriber can make an edit during another one and catch its
+  failure, so each edit keeps its own copies and hands them to the edit around
+  it only when it succeeds. (Corrected during implementation: one set of copies
+  for the outermost edit left the other premises changed in this case.)
 - A premise that left the argument meanwhile (a subscriber removed it) is
   detached and is not restored.
-- The premises are restored with notifications held, so subscribers get one
-  notification for them, after all are back. The edited premise is restored
-  first and may notify on its own, as today. A subscriber that throws during
-  the undo cannot stop the rest from being restored.
-- An edit inside `ArgumentEngine.withValidation` also does this; the argument
-  restores everything afterwards anyway.
+- All of them, the edited premise included, are restored with notifications
+  held, so subscribers get one notification, after all are back, and only if
+  they had heard about a change. A subscriber that throws during the undo
+  cannot stop the rest from being restored. (Corrected during implementation:
+  the edited premise was to notify on its own first, which showed subscribers
+  a partly restored argument.)
+- A final check that throws, rather than reporting violations, is a failure
+  like any other. Until now the edited premise was not restored then.
+- An edit inside `ArgumentEngine.withValidation` keeps copies for itself but
+  hands none to a premise edit around it. Such an edit is made by a subscriber,
+  and its changes to variables are not undone, so restoring the premises it
+  changed could bring back expressions that use a variable it removed.
+  (Corrected during implementation: the design had missed this case.)
 
-A throwaway prototype of this design passed all existing tests and criteria
+A throwaway prototype of the first version of this design passed all existing tests and criteria
 1-9 below. At `d931c6a9`, criteria 1-7 fail and 8-9 pass.
 
 ### Alternatives rejected
@@ -174,8 +185,12 @@ just before the call.
 
 ## Risks
 
-- **A subscriber that edits the argument during normalization.** Its successful
-  premise edits are undone with the failed edit; its changes to variables are
-  not. Today such a premise edit survives unless it was to the edited premise.
+- **A subscriber that edits the argument during a premise edit that fails.**
+  Its successful edits through premise objects are undone with the failed edit;
+  its edits through the argument are not. Before this change, such a premise
+  edit survived unless it was to the edited premise. If the subscriber removes
+  a variable, the edited premise, and any premise normalization had already
+  changed, can still come back using it. For the edited premise that was
+  already so.
 - **Memory.** Loading a large, unnormalized argument and editing it holds one
   copy of each changed premise until that first edit ends.

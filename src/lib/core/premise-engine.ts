@@ -93,6 +93,12 @@ type TMutationFollowUp<
     ): TCoreChangeset<TExpr, TVar, TPremise, TArg> | undefined
 }["run"]
 
+/**
+ * Runs `edit`, an edit to one premise, and returns its result. If it throws,
+ * calls `undo`, which puts that premise back, and rethrows.
+ */
+type TEditScope = <T>(undo: () => void, edit: () => T) => T
+
 export class PremiseEngine<
     TArg extends TCoreArgument = TCoreArgument,
     TPremise extends TCorePremise = TCorePremise,
@@ -133,6 +139,7 @@ export class PremiseEngine<
     private emptyBoundPremiseCheck?: (variableId: string) => boolean
     private variableIdsCallback?: () => Set<string>
     private argumentValidateCallback?: () => TInvariantValidationResult
+    private editScope?: TEditScope
     private insideValidation = false
     // How many times this premise has told its argument it changed; see
     // `announceMutation`.
@@ -205,6 +212,7 @@ export class PremiseEngine<
         this.emptyBoundPremiseCheck = undefined
         this.variableIdsCallback = undefined
         this.argumentValidateCallback = undefined
+        this.editScope = undefined
         this.removedFromArgument = true
     }
 
@@ -230,6 +238,17 @@ export class PremiseEngine<
         callback: TMutationFollowUp<TExpr, TVar, TPremise, TArg> | undefined
     ): void {
         this.mutationFollowUp = callback
+    }
+
+    /**
+     * Sets what runs each edit and undoes it on failure. The owning
+     * `ArgumentEngine` uses it to undo, together with the edit, what the
+     * edit changed in other premises.
+     *
+     * @internal
+     */
+    public setEditScope(scope: TEditScope | undefined): void {
+        this.editScope = scope
     }
 
     private followUp(
@@ -318,10 +337,10 @@ export class PremiseEngine<
      * Runs an edit, then the argument's check (or this premise's own when it
      * has no argument). When the edit throws anything, or the check fails,
      * the premise is put back as it was before the edit and the error is
-     * rethrown. An error from a nested step, such as normalization editing
-     * another premise, is undone here too. If the attempt had already told
-     * the argument about a change, the argument is told again, so its
-     * subscribers see the change taken back.
+     * rethrown. A premise in an argument leaves that to the argument, which
+     * also puts back every other premise the edit changed, as normalization
+     * does. If the attempt had already told the argument about a change, the
+     * argument is told again, so its subscribers see the change taken back.
      */
     protected withValidation<T>(fn: () => T): T {
         this.assertAttached()
@@ -331,29 +350,33 @@ export class PremiseEngine<
         const snap = this.premiseSnapshot()
         const announcedBefore = this.mutationAnnouncements
         const undo = (): void => {
+            // Removed since: its reads keep describing it as it left.
+            if (this.removedFromArgument) return
             this.restoreFromPremiseSnapshot(snap)
             if (this.mutationAnnouncements !== announcedBefore) {
                 this.announceMutation()
             }
         }
-        this.insideValidation = true
-        try {
-            let result: T
+        const edit = (): T => {
+            this.insideValidation = true
             try {
-                result = fn()
-            } catch (e) {
-                undo()
-                throw e
+                const result = fn()
+                const validation =
+                    this.argumentValidateCallback?.() ?? this.validate()
+                if (!validation.ok) {
+                    throw new InvariantViolationError(validation.violations)
+                }
+                return result
+            } finally {
+                this.insideValidation = false
             }
-            const validation =
-                this.argumentValidateCallback?.() ?? this.validate()
-            if (!validation.ok) {
-                undo()
-                throw new InvariantViolationError(validation.violations)
-            }
-            return result
-        } finally {
-            this.insideValidation = false
+        }
+        if (this.editScope) return this.editScope(undo, edit)
+        try {
+            return edit()
+        } catch (error) {
+            undo()
+            throw error
         }
     }
 
