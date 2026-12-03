@@ -719,15 +719,16 @@ export interface TArgumentEvaluation {
      * Evaluates the argument under a three-valued expression assignment.
      *
      * Variables may be assigned `true`, `false`, or `null` (unknown).
-     * Evaluation reports a fourth value, `CONTESTED`, for anything the
-     * reader's assignments and the steps they granted force both true and
+     * Evaluation reports a fourth value, `CONTESTED`, when two accepted
+     * inferences fill a variable the reader left unknown both true and
      * false; `null` still means indeterminate. `isAdmissibleAssignment`,
      * `survivingSupportingPremisesTrue`, `conclusionTrue` and
      * `premisesHoldConclusionFalse` all range over the four values;
      * `premiseSetSatisfiable` stays three-valued, since it is a classical
      * search over the premise set alone. `contestedVariableIds` and
      * `contestedClaimIds` list what came out contested, by variable and by
-     * claim, and are the facts to read for a conflict.
+     * claim. A disagreement between the reader's own values and a premise
+     * they accepted is listed in `acceptanceConflicts` instead.
      *
      * The result is a set of orthogonal facts, not a single outcome. In
      * particular `survivingSupportingPremisesTrue` covers the argument's
