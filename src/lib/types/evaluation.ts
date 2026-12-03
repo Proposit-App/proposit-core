@@ -305,8 +305,9 @@ export interface TCoreArgumentEvaluationResult {
      * the reader left unknown that two accepted inferences filled with
      * opposite values. A variable the reader assigned is never listed — a
      * conflict between the reader and an accepted premise is in
-     * `acceptanceConflicts`. Always present when `ok`, and **not** gated on
-     * `includeDiagnostics`.
+     * `acceptanceConflicts`. A variable bound to a premise of the same
+     * argument is listed only when an accepted step concluded a value for it.
+     * Always present when `ok`, and **not** gated on `includeDiagnostics`.
      *
      * Read this rather than inferring a conflict from the aggregates above.
      * An accepted `implies` carries only the told-true component forward, so
@@ -487,7 +488,8 @@ export type TCoreAcceptanceConflict =
            * The accepted premise evaluates `false` under the reader's values,
            * and no `assignmentContradicted` entry explains it — typically a
            * premise that does not infer, such as an accepted `and` or `or`,
-           * or a conditional whose consequent `D-8` reports.
+           * a conditional whose consequent `D-8` reports, or one that
+           * concludes a variable bound to a premise the values make false.
            */
           kind: "acceptedPremiseFalse"
           premiseId: string
@@ -551,7 +553,8 @@ export interface TCoreVariableProvenance {
      * Every accepted step that contributed a truth component to a contested
      * value, in a stable order; present iff `origin === "contested"`. Only a
      * variable the reader left unknown can be contested, so both components
-     * always come from steps. `derivedBy` is absent for a contested value:
+     * come from steps, except that a variable bound to a premise of the same
+     * argument may take one from its premise. `derivedBy` is absent for a contested value:
      * naming one producing step is a lie once two steps disagree.
      */
     contestedBy?: TCoreDerivationStep[]
@@ -560,8 +563,8 @@ export interface TCoreVariableProvenance {
 /** Options for `propagateOperatorConstraints`. */
 export interface TCorePropagationOptions {
     /**
-     * Premise IDs excluded from propagation entirely — their expressions are
-     * not indexed, so no operator inside them contributes a value.
+     * Premise IDs whose accepted steps infer nothing. A variable bound to one
+     * of them still reads its value.
      */
     excludedPremiseIds?: ReadonlySet<string>
     /**

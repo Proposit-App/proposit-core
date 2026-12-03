@@ -36,10 +36,7 @@ import {
     joinKnowledge,
 } from "./belnap.js"
 import { resolveConsequentTarget, resolveInferenceRoot } from "./consequent.js"
-import {
-    createPremiseBoundResolver,
-    getInternallyBoundPremiseId,
-} from "./premise-resolver.js"
+import { getInternallyBoundPremiseId } from "./premise-resolver.js"
 import {
     closeUnderAcceptedOperators,
     propagateOperatorConstraints,
@@ -139,37 +136,24 @@ export interface TEvaluablePremise {
  *
  * The operator base cases (`and` seeds `true`, `or` seeds `false`) match
  * `propagateOperatorConstraints`' internal resolver so the two agree.
- *
- * `readVariable`, when given, supplies every variable's value in place of
- * `variables` — pass premise evaluation's resolver to read an internally
- * premise-bound variable through the premise it is bound to.
  */
 export function evaluateSubtree(
     rootExpressionId: string,
     getExpression: (id: string) => TCorePropositionalExpression | undefined,
     getChildren: (parentId: string) => readonly TCorePropositionalExpression[],
-    variables: TCoreResolvedVariableValues,
-    readVariable?: (variableId: string) => TCoreQuadrivalentValue
+    variables: TCoreResolvedVariableValues
 ): TCoreQuadrivalentValue {
     const expr = getExpression(rootExpressionId)
     if (!expr) return null
 
     if (expr.type === "variable") {
-        return readVariable !== undefined
-            ? readVariable(expr.variableId)
-            : (variables[expr.variableId] ?? null)
+        return variables[expr.variableId] ?? null
     }
 
     const recurse = (
         child: TCorePropositionalExpression
     ): TCoreQuadrivalentValue =>
-        evaluateSubtree(
-            child.id,
-            getExpression,
-            getChildren,
-            variables,
-            readVariable
-        )
+        evaluateSubtree(child.id, getExpression, getChildren, variables)
     const children = getChildren(expr.id)
 
     if (expr.type === "formula") {
@@ -228,15 +212,14 @@ function listSubtreeVariableIds(
  * `acceptanceConflicts` and `unresolvedAcceptances`. A premise appears at most
  * once across the two.
  *
- * Every value is read through `readVariable`, the resolver premise evaluation
- * uses over the assignment after inference, so an internally premise-bound
- * variable takes its premise's value here exactly as it does in each
- * premise's `rootValue` and in the closure.
+ * Every value is read from `variables`, the values inference ended with, which
+ * premise evaluation reads too, so a report always agrees with the premise's
+ * `rootValue`.
  */
 function collectAcceptanceReports(
     premises: readonly TEvaluablePremise[],
     input: {
-        readVariable: (variableId: string) => TCoreQuadrivalentValue
+        variables: TCoreResolvedVariableValues
         /**
          * The value assigned to a variable before inference, or `null` when
          * there is none that evaluation reads.
@@ -295,8 +278,7 @@ function collectAcceptanceReports(
                         expressionId,
                         (id) => expressionById.get(id),
                         getChildren,
-                        {},
-                        input.readVariable
+                        input.variables
                     )
                 const antecedentValue = valueOf(antecedent.id)
                 const antecedentVariableIds = listSubtreeVariableIds(
@@ -327,7 +309,7 @@ function collectAcceptanceReports(
                         assignedBy: input.assignedByOf(target.variableId),
                         inferredValue: written,
                         fromVariableIds: antecedentVariableIds.filter(
-                            (id) => input.readVariable(id) !== null
+                            (id) => (input.variables[id] ?? null) !== null
                         ),
                     })
                     continue
@@ -561,12 +543,9 @@ export function evaluateArgument(
             operatorAssignments: assignment.operatorAssignments,
         }
 
-        const resolver = createPremiseBoundResolver(ctx, propagatedAssignment)
-
-        const evalOpts = {
-            strictUnknownKeys: false,
-            resolver,
-        }
+        // No resolver: the closure has already worked out the one value each
+        // premise-bound variable has, inference included.
+        const evalOpts = { strictUnknownKeys: false }
         const conclusionEvaluation = conclusion.evaluate(
             propagatedAssignment,
             evalOpts
@@ -663,7 +642,7 @@ export function evaluateArgument(
 
         const { acceptanceConflicts, unresolvedAcceptances } =
             collectAcceptanceReports(allRelevantPremises, {
-                readVariable: resolver,
+                variables: propagation.variables,
                 assignedValueOf: (variableId) =>
                     getInternallyBoundPremiseId(ctx, variableId) === undefined
                         ? (assignment.variables[variableId] ?? null)
@@ -716,12 +695,22 @@ export function evaluateArgument(
                     return operator === "implies" || operator === "iff"
                 }
             )
+        // With nothing to derive, the closure of a seed is the seed itself,
+        // except for the value of a premise-bound variable.
+        const needsClosure =
+            canDerive ||
+            conclusion
+                .getExpressions()
+                .some(
+                    (expr) =>
+                        expr.type === "variable" &&
+                        getInternallyBoundPremiseId(ctx, expr.variableId) !==
+                            undefined
+                )
         const withhold = (
             withheldVariableIds: ReadonlySet<string>
         ): TCoreResolvedVariableValues => {
-            if (!canDerive) {
-                // Nothing can be derived, so closure is the seed minus what
-                // was withheld.
+            if (!needsClosure) {
                 const reduced = { ...assignment.variables }
                 for (const variableId of withheldVariableIds)
                     delete reduced[variableId]
@@ -753,7 +742,6 @@ export function evaluateArgument(
             }
             const rootValue = conclusion.evaluate(counterfactual, {
                 strictUnknownKeys: false,
-                resolver: createPremiseBoundResolver(ctx, counterfactual),
             }).rootValue
             reachedWithoutAssertion = (rootValue ?? null) === true
         }

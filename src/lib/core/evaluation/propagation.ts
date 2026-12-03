@@ -57,10 +57,18 @@ import { getInternallyBoundPremiseId } from "./premise-resolver.js"
  * declining, so two steps filling one unknown variable with opposite values
  * leave it `CONTESTED` instead of letting whichever ran first decide.
  *
+ * A variable bound to a premise of this argument has one value, which the
+ * result carries in `variables` like any other. When the set values alone
+ * decide its premise, it takes that value and no step writes into it.
+ * Otherwise its value joins its premise's current value with whatever accepted
+ * steps write into it. Nothing flows from it back into its premise's
+ * variables, and a value seeded on it is ignored.
+ *
  * The run is monotone and therefore order-independent: every trigger tests a
  * truth component, which only ever gains components; every write is a join
  * into a variable outside the reader's set; and that set is fixed before the
- * run starts and never changes during it. The rule must be "assigned by the
+ * run starts and never changes during it, as are the premise-bound variables
+ * the set values decide. The rule must be "assigned by the
  * reader", never "not yet derived" — letting the first derived value win
  * would make the result depend on the order premises are visited in, and
  * attribution's counterfactual (withhold an assertion, re-close, ask again)
@@ -99,9 +107,10 @@ export function closeUnderAcceptedOperators(
     const excludedPremiseIds = options?.excludedPremiseIds
 
     // Every premise's expressions, indexed by id, for reading values. An
-    // excluded premise is still read when a variable is bound to it, exactly
-    // as premise evaluation reads it.
+    // excluded premise is still read when a variable is bound to it.
     const exprById = new Map<string, TCorePropositionalExpression>()
+    // Premise id -> its root expression's id
+    const rootIdOf = new Map<string, string>()
     // Expression id -> the premise it belongs to
     const premiseIdOf = new Map<string, string>()
     // Children lookup: parentId -> sorted children
@@ -113,49 +122,13 @@ export function closeUnderAcceptedOperators(
         const excluded = excludedPremiseIds?.has(pm.getId()) === true
         for (const expr of pm.getExpressions()) {
             exprById.set(expr.id, expr)
+            if (expr.parentId === null) rootIdOf.set(pm.getId(), expr.id)
             premiseIdOf.set(expr.id, pm.getId())
             // Build children map using getChildExpressions for each operator/formula
             if (expr.type === "operator" || expr.type === "formula") {
                 childrenOf.set(expr.id, pm.getChildExpressions(expr.id))
             }
             if (!excluded) inferringExpressions.push(expr)
-        }
-    }
-
-    // Variables whose bound premise is being read, so a binding cycle (which
-    // validation reports, but the exported closure may still be handed)
-    // reads as unknown instead of recursing forever.
-    const readingBoundVariableIds = new Set<string>()
-
-    /**
-     * The current value of a variable, read the way premise evaluation reads
-     * it (`createPremiseBoundResolver`): a variable bound to a premise of
-     * this argument takes that premise's value, evaluated over the current
-     * values; any other variable is read from them directly. Reading a bound
-     * premise is monotone in the knowledge order, as every connective is, so
-     * a step that fires from such a variable never stops firing as the
-     * closure learns more.
-     */
-    const readVariable = (variableId: string): TCoreQuadrivalentValue => {
-        const boundPremiseId = getInternallyBoundPremiseId(ctx, variableId)
-        if (boundPremiseId === undefined) {
-            return vars[variableId] ?? null
-        }
-        const boundRoot = ctx
-            .getPremise(boundPremiseId)
-            ?.getExpressions()
-            .find((expr) => expr.parentId === null)
-        if (
-            boundRoot === undefined ||
-            readingBoundVariableIds.has(variableId)
-        ) {
-            return null
-        }
-        readingBoundVariableIds.add(variableId)
-        try {
-            return resolveValue(boundRoot.id)
-        } finally {
-            readingBoundVariableIds.delete(variableId)
         }
     }
 
@@ -169,7 +142,7 @@ export function closeUnderAcceptedOperators(
         if (!expr) return null
 
         if (expr.type === "variable") {
-            return readVariable(expr.variableId)
+            return vars[expr.variableId] ?? null
         }
 
         if (expr.type === "formula") {
@@ -228,13 +201,28 @@ export function closeUnderAcceptedOperators(
         const expr = exprById.get(exprId)
         if (!expr) return []
         if (expr.type === "variable") {
-            return readVariable(expr.variableId) === null
+            return (vars[expr.variableId] ?? null) === null
                 ? []
                 : [expr.variableId]
         }
         return (childrenOf.get(expr.id) ?? []).flatMap((child) =>
             collectValuedVariableIds(child.id)
         )
+    }
+
+    // Each named variable bound to a premise of this argument, with that
+    // premise's root (absent when the premise is empty). Its value comes from
+    // the premise and from inference, so a value seeded on the variable itself
+    // is dropped.
+    const boundRootIds = new Map<string, string | undefined>()
+    for (const expr of exprById.values()) {
+        if (expr.type !== "variable" || boundRootIds.has(expr.variableId)) {
+            continue
+        }
+        const premiseId = getInternallyBoundPremiseId(ctx, expr.variableId)
+        if (premiseId === undefined) continue
+        boundRootIds.set(expr.variableId, rootIdOf.get(premiseId))
+        delete vars[expr.variableId]
     }
 
     // The variables the reader supplied a value for, after withholding.
@@ -244,6 +232,42 @@ export function closeUnderAcceptedOperators(
     for (const [varId, val] of Object.entries(vars)) {
         if (val !== null && val !== undefined) readerAssigned.add(varId)
     }
+
+    /** Join a value into a variable. Returns true iff the variable changed. */
+    const joinInto = (
+        variableId: string,
+        value: TCoreQuadrivalentValue
+    ): boolean => {
+        const current = vars[variableId] ?? null
+        const merged = joinKnowledge(current, value)
+        if (merged === current) return false
+        vars[variableId] = merged
+        return true
+    }
+
+    /**
+     * Join each premise-bound variable's premise, under the current values,
+     * into the variable. Returns true iff any variable changed.
+     */
+    const readBoundPremises = (): boolean => {
+        let anyChanged = false
+        for (const [variableId, rootId] of boundRootIds) {
+            if (rootId === undefined) continue
+            if (joinInto(variableId, resolveValue(rootId))) anyChanged = true
+        }
+        return anyChanged
+    }
+
+    // A premise-bound variable the set values already decide is fixed for the
+    // whole run too. Its value was worked out from values that never change,
+    // and a connective that settles while some operands are unknown gives the
+    // same answer whatever they become, so reading its premise again later
+    // cannot contest it.
+    let settling = true
+    while (settling) settling = readBoundPremises()
+    const settledByPremise = new Set(
+        [...boundRootIds.keys()].filter((id) => (vars[id] ?? null) !== null)
+    )
 
     /**
      * Every accepted step that contributed a component to a variable, keyed
@@ -263,8 +287,8 @@ export function closeUnderAcceptedOperators(
      * record the step. A negated consequent receives the opposite value
      * (`CONTESTED` stays `CONTESTED`). A consequent that is not a variable or
      * a negated variable receives nothing, and neither does a variable the
-     * reader assigned. Returns true iff the variable gained a truth component
-     * it did not already have.
+     * reader assigned or one whose premise the set values decide. Returns true
+     * iff the variable gained a truth component it did not already have.
      */
     const writeConsequent = (
         consequent: TCorePropositionalExpression,
@@ -276,7 +300,12 @@ export function closeUnderAcceptedOperators(
             (parentId) => childrenOf.get(parentId) ?? []
         )
         if (target === undefined) return false
-        if (readerAssigned.has(target.variableId)) return false
+        if (
+            readerAssigned.has(target.variableId) ||
+            settledByPremise.has(target.variableId)
+        ) {
+            return false
+        }
         const written = target.negated ? belnapNot(value) : value
         if (written === null) return false
 
@@ -300,11 +329,7 @@ export function closeUnderAcceptedOperators(
             }
         }
 
-        const current = vars[target.variableId] ?? null
-        const merged = joinKnowledge(current, written)
-        if (merged === current) return false
-        vars[target.variableId] = merged
-        return true
+        return joinInto(target.variableId, written)
     }
 
     // Sweep the accepted conditionals until nothing changes; a rejection,
@@ -313,7 +338,7 @@ export function closeUnderAcceptedOperators(
     // holding as the closure learns more, never stop.
     let changed = true
     while (changed) {
-        changed = false
+        changed = readBoundPremises()
 
         for (const expr of inferringExpressions) {
             const exprId = expr.id
@@ -364,6 +389,9 @@ export function closeUnderAcceptedOperators(
         ...Object.keys(vars),
         ...contributions.keys(),
     ])) {
+        // A premise-bound variable no step wrote into has only its premise's
+        // value, which the variables in that premise account for.
+        if (boundRootIds.has(varId) && !contributions.has(varId)) continue
         const value = vars[varId] ?? null
         const steps = sortSteps([...(contributions.get(varId)?.values() ?? [])])
         if (value === CONTESTED) {

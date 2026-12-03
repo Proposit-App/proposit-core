@@ -21,18 +21,18 @@
   `asserted` and never `CONTESTED`. Writes elsewhere still join in the
   knowledge order; a step writing `CONTESTED` through `iff` is recorded as
   contributing both components.
-- `closeUnderAcceptedOperators` reads a variable bound to a premise of the
-  same argument through that premise (`readVariable`), evaluated over the
-  closure's current values, as `createPremiseBoundResolver` does for premise
-  evaluation; a value seeded on the bound variable itself is no longer read.
-  Inference therefore fires from a premise-bound antecedent (a sub-conclusion
-  used as an antecedent) once its premise holds. Before, the closure read only
-  a value seeded on the variable or written into it by another accepted step,
-  so `A → V`, `V → B` used to reach `B` from `A` and no longer does. Results
-  for arguments with such a premise change. `fromVariableIds` lists such a variable when its premise has a value. An
-  excluded premise is still read when a variable is bound to it (premise
-  evaluation reads it too); only the accepted steps come from premises not
-  excluded. A binding cycle reads as unknown.
+- `closeUnderAcceptedOperators` works out the value of each variable bound to
+  a premise of the same argument and returns it in `variables`. A variable
+  whose premise the seed decides is fixed for the run; any other joins its
+  premise's current value, in the main loop, with what accepted steps write
+  into it. A value seeded on the variable itself is dropped. Before, the
+  closure never read the premise. Such a variable has a provenance entry only
+  when a step wrote into it. `excludedPremiseIds` stops a premise's steps from
+  inferring; a variable bound to the premise still reads its value.
+- `evaluateArgument` evaluates premises, and the attribution counterfactual,
+  with the closure's values rather than `createPremiseBoundResolver`, which is
+  now used only by the satisfiability search. `assignment.variables` on the
+  result therefore holds each named premise-bound variable's value.
 - `evaluateArgument`: `canDerive` (which gates `claimAttribution` and the
   attribution shortcut) is true only when an `implies` or `iff` is accepted
   and derivation is not suppressed.
@@ -58,8 +58,7 @@
   `argument-evaluation.ts` after the closure and premise evaluations, over
   every premise that is not struck and whose root (formula nodes looked
   through) is accepted. At most one entry per premise across the two. Values
-  are read with `evaluateSubtree` through the premise-bound resolver premise
-  evaluation uses (a new optional `readVariable` argument). Computed under
+  are read with `evaluateSubtree` from the closure's result. Computed under
   suppression too.
 - `EVALUATION_RULES_VERSION` (1) and `evaluationRulesVersion` on every `ok`
   result.
@@ -73,7 +72,7 @@
   `"D-8"` added to `GrammarRuleCodeSchema`). Skips derivation premises.
 - Tests: new `test/evaluation/conditional-inference.test.ts` (the before/after
   cases, non-conditional acceptances, forward-only inference, reader values,
-  conflicts, a premise-bound antecedent, order independence, attribution
+  conflicts, premise-bound antecedents and consequents, order independence, attribution
   gating); `buildArgument` in `test/evaluation/fixtures.ts` takes
   `premiseBoundVariables`; a `D-8` block in
   `test/grammar/derivable.test.ts`. `test/evaluation/xor-propagation.test.ts`

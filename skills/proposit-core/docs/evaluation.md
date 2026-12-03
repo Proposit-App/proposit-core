@@ -130,7 +130,7 @@ Options: `validateFirst` (default `true`), `includeExpressionValues` (default `t
 
 Other variable kinds:
 
-- A premise-bound variable inside the same argument takes its value from the premise it is bound to, in inference and the conflict check as well as in premise evaluation. A value assigned to the variable itself is ignored. So an accepted `V → B` fills `B` once `V`'s premise holds.
+- A premise-bound variable inside the same argument takes its value from the premise it is bound to, so an accepted `V → B` fills `B` once `V`'s premise holds. An accepted `A → V` can also give `V` a value, which carries on to `V → B`, unless the values already set decide `V`'s premise. If inference gives the premise the opposite value, `V` is `CONTESTED`. A value assigned to `V` itself is ignored, and nothing flows from `V` back into its premise.
 - A variable bound to a premise in another argument is assigned by the reader.
 
 ### Default assignments

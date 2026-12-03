@@ -7,8 +7,8 @@ import type { TArgumentEvaluationContext } from "./argument-evaluation.js"
 
 /**
  * The premise of this argument a variable is bound to, or `undefined` for any
- * other variable. Evaluation reads such a variable through that premise and
- * ignores a value assigned to the variable itself.
+ * other variable. Evaluation takes such a variable's value from that premise
+ * and from inference, and ignores a value assigned to the variable itself.
  */
 export function getInternallyBoundPremiseId(
     ctx: TArgumentEvaluationContext,
@@ -27,6 +27,10 @@ export function getInternallyBoundPremiseId(
  * by evaluating their bound premise's expression tree under the same
  * assignment. Claim-bound and externally-bound variables are read straight
  * from the assignment.
+ *
+ * It infers nothing, so it is for the satisfiability search only. After
+ * inference has run, a premise-bound variable's value is in the closure's
+ * result, which includes what accepted steps concluded for it.
  *
  * Results are cached per variable for the resolver's lifetime, so one resolver
  * belongs to one assignment — a counterfactual re-close needs its own.

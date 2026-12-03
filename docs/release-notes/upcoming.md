@@ -30,15 +30,17 @@
       accepted inferences filled one unknown variable with opposite values.
     - `claimAttribution` is now omitted when no `implies` or `iff` is
       accepted, as its documentation always said.
-    - **An accepted conditional whose left side is a variable bound to
-      another premise of the same argument now infers from that premise.**
-      This is a sub-conclusion used as an antecedent: `V` is bound to a
-      premise with `bindVariableToPremise`, and `V → B` is accepted. Before,
-      inference did not look at `V`'s premise, so `V` read as unknown unless
-      you set a value on `V` itself or another accepted step concluded it.
-      Now `V` always takes its premise's value, as premise evaluation already
-      did, and those other two are ignored. So results for such arguments can
-      change both ways: see the last two rows of the table below.
+    - **A variable bound to another premise of the same argument now takes
+      part in inference with that premise's value.** This is a sub-conclusion:
+      `V` is bound to a premise with `bindVariableToPremise`. Before, inference
+      did not look at `V`'s premise, so an accepted `V → B` gave `B` nothing
+      when the premise held. Now it gives `B` true. An accepted `A → V` still
+      gives `V` a value that carries on to `V → B`, but no longer when the
+      values already set decide `V`'s premise: then `V` keeps its premise's
+      value, and an `A → V` that disagrees is listed in `acceptanceConflicts`
+      as `acceptedPremiseFalse`. The premises themselves now read the same
+      value for `V` as inference does, and a value you set on `V` itself is
+      ignored everywhere. See the last three rows of the table below.
 
     Rejecting a step is unchanged: it strikes the whole premise, the conclusion
     premise and derivation premises are never struck, and struck premises stay
@@ -58,7 +60,8 @@
     | conclusion `A`, premise `A → B`, reader `B` false                           | `false` / no / no / none             | `null` / no / no / none, and an `unresolvedAcceptances` entry for `A`       |
     | conclusion `B`, premise `(A ∧ C) → B`, reader `B` false                     | `"contested"` / yes / yes / `B`      | `false` / yes / no / none, and an `unresolvedAcceptances` entry for `A ∧ C` |
     | conclusion `B`, premises `C` and `V → B`, `V` bound to `C`, reader `C` true | `null` / no / no / none              | `true` / no / yes / none (`B` inferred from `V`)                            |
-    | as above plus premise `A → V`, reader `A` true and `C` unknown              | `true` / no / yes / none             | `null` / no / no / none                                                     |
+    | as above plus premise `A → V`, reader `A` true and `C` unknown              | `true` / no / yes / none             | unchanged                                                                   |
+    | as above, reader `A` true and `C` false                                     | `true` / no / yes / none             | `null` / no / no / none, and an `acceptedPremiseFalse` entry for `A → V`    |
 
     **If you store or show results:**
     - If you recompute stored decisions when they are viewed, readers will see
