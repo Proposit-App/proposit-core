@@ -1,6 +1,6 @@
 # Plan: only conditionals infer, and a reader's values always win
 
-The spec follows the maintainer's decisions A-J of 2026-12-02. One point is still the maintainer's to confirm: the third conflict kind, `acceptedPremiseFalse` (spec, "Is anything else needed"). The steps assume it is kept; if it is dropped, step 1 drops its assertions (rows 4 and 10c expect no entry) and step 5 drops its branch. Nothing else depends on it. Line numbers refer to the branch point, commit `5099eca6`.
+The spec follows the maintainer's decisions A-J of 2026-12-02. The maintainer confirmed the spec's four proposals on 2026-12-02: the third conflict kind `acceptedPremiseFalse` is kept, `D-8` sits at the Derivable tier and covers the conclusion premise, and a compound antecedent gets one entry naming the whole left side. Line numbers refer to the branch point, commit `5099eca6`.
 
 This is a decided change of behaviour rather than a bug fix. Each changed case is still written first and seen failing on the unchanged code, so the tests prove the change rather than just describe it.
 
