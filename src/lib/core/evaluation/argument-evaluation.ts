@@ -132,24 +132,37 @@ export interface TEvaluablePremise {
  *
  * The operator base cases (`and` seeds `true`, `or` seeds `false`) match
  * `propagateOperatorConstraints`' internal resolver so the two agree.
+ *
+ * `readVariable`, when given, supplies every variable's value in place of
+ * `variables` — pass premise evaluation's resolver to read an internally
+ * premise-bound variable through the premise it is bound to.
  */
 export function evaluateSubtree(
     rootExpressionId: string,
     getExpression: (id: string) => TCorePropositionalExpression | undefined,
-    getChildren: (parentId: string) => TCorePropositionalExpression[],
-    variables: TCoreResolvedVariableValues
+    getChildren: (parentId: string) => readonly TCorePropositionalExpression[],
+    variables: TCoreResolvedVariableValues,
+    readVariable?: (variableId: string) => TCoreQuadrivalentValue
 ): TCoreQuadrivalentValue {
     const expr = getExpression(rootExpressionId)
     if (!expr) return null
 
     if (expr.type === "variable") {
-        return variables[expr.variableId] ?? null
+        return readVariable !== undefined
+            ? readVariable(expr.variableId)
+            : (variables[expr.variableId] ?? null)
     }
 
     const recurse = (
         child: TCorePropositionalExpression
     ): TCoreQuadrivalentValue =>
-        evaluateSubtree(child.id, getExpression, getChildren, variables)
+        evaluateSubtree(
+            child.id,
+            getExpression,
+            getChildren,
+            variables,
+            readVariable
+        )
     const children = getChildren(expr.id)
 
     if (expr.type === "formula") {
@@ -192,15 +205,18 @@ export function evaluateSubtree(
  * Every conflict between the reader's values and a premise whose root the
  * reader accepted, for `TCoreArgumentEvaluationResult.acceptanceConflicts`.
  *
- * Values are read from `variables`, the assignment after inference, with the
- * same evaluator inference uses, so "would this step fire" is answered here
- * exactly as the closure answered it. `readerVariables` is the reader's own
- * assignment: the variables inference never writes into.
+ * Every value is read through `readVariable`, the resolver premise
+ * evaluation uses over the assignment after inference, so an internally
+ * premise-bound variable takes its premise's value here exactly as it does in
+ * each premise's `rootValue` and in the closure. That keeps "would this step
+ * fire" answered as the closure answered it, and every entry consistent with
+ * the premise's value. `readerVariables` is the reader's own assignment: the
+ * variables inference never writes into.
  */
 function collectAcceptanceConflicts(
     premises: readonly TEvaluablePremise[],
     input: {
-        variables: TCoreResolvedVariableValues
+        readVariable: (variableId: string) => TCoreQuadrivalentValue
         readerVariables: TCoreExpressionAssignment["variables"]
         operatorAssignments: TCoreExpressionAssignment["operatorAssignments"]
         struckIds: ReadonlySet<string>
@@ -226,7 +242,8 @@ function collectAcceptanceConflicts(
                 expressionId,
                 (id) => expressionById.get(id),
                 getChildren,
-                input.variables
+                {},
+                input.readVariable
             )
 
         const operands = getChildren(root.id)
@@ -609,7 +626,7 @@ export function evaluateArgument(
         const acceptanceConflicts = collectAcceptanceConflicts(
             allRelevantPremises,
             {
-                variables: propagation.variables,
+                readVariable: resolver,
                 readerVariables: assignment.variables,
                 operatorAssignments: assignment.operatorAssignments,
                 struckIds,

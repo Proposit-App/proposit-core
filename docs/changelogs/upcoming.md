@@ -21,6 +21,15 @@
   `asserted` and never `CONTESTED`. Writes elsewhere still join in the
   knowledge order; a step writing `CONTESTED` through `iff` is recorded as
   contributing both components.
+- `closeUnderAcceptedOperators` reads a variable bound to a premise of the
+  same argument through that premise (`readVariable`), evaluated over the
+  closure's current values, as `createPremiseBoundResolver` does for premise
+  evaluation; a value seeded on the bound variable itself is no longer read.
+  Inference therefore fires from a premise-bound antecedent, and
+  `fromVariableIds` lists such a variable when its premise has a value. An
+  excluded premise is still read when a variable is bound to it (premise
+  evaluation reads it too); only the accepted steps come from premises not
+  excluded. A binding cycle reads as unknown.
 - `evaluateArgument`: `canDerive` (which gates `claimAttribution` and the
   attribution shortcut) is true only when an `implies` or `iff` is accepted
   and derivation is not suppressed.
@@ -44,8 +53,10 @@
   (`src/lib/types/evaluation.ts`), computed by `collectAcceptanceConflicts` in
   `argument-evaluation.ts` after the closure and premise evaluations, over
   every premise that is not struck and whose root (formula nodes looked
-  through) is accepted. Values are read with `evaluateSubtree` over the
-  propagated assignment, matching the closure's reader; the premise value for
+  through) is accepted. Values are read with `evaluateSubtree` through the
+  premise-bound resolver premise evaluation uses (a new optional
+  `readVariable` argument of `evaluateSubtree`), matching both the closure
+  and each premise's `rootValue`; the premise value for
   `acceptedPremiseFalse` is the premise evaluation's `rootValue`. Computed
   under suppression too; sorted by premise, kind, expression.
 - Grammar rule `D-8` (`validateD8` in
@@ -53,7 +64,9 @@
   `"D-8"` added to `GrammarRuleCodeSchema`). Skips derivation premises.
 - Tests: new `test/evaluation/conditional-inference.test.ts` (the before/after
   cases, non-conditional acceptances, forward-only inference, reader values,
-  conflicts, order independence, attribution gating); a `D-8` block in
+  conflicts, a premise-bound antecedent, order independence, attribution
+  gating); `buildArgument` in `test/evaluation/fixtures.ts` takes
+  `premiseBoundVariables`; a `D-8` block in
   `test/grammar/derivable.test.ts`. `test/evaluation/xor-propagation.test.ts`
   is replaced by `xor-acceptance.test.ts`; tests in `operator-decisions`,
   `evaluation`, `confluence`, `contested-claims` and `response-carry` that

@@ -30,6 +30,12 @@
       accepted inferences filled one unknown variable with opposite values.
     - `claimAttribution` is now omitted when no `implies` or `iff` is
       accepted, as its documentation always said.
+    - A left side that is a variable bound to another premise of the same
+      argument (`bindVariableToPremise`) now takes that premise's value, as
+      premise evaluation always gave it, so an accepted `V → B` gives `B` true
+      once `V`'s premise holds. Before, inference never fired from such a
+      variable, and read a value set on the variable itself instead, which
+      premise evaluation ignores; that value is now ignored here too.
 
     Rejecting a step is unchanged: it strikes the whole premise, the conclusion
     premise and derivation premises are never struck, and struck premises stay

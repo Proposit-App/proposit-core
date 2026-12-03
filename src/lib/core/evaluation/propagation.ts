@@ -1,4 +1,7 @@
-import type { TCorePropositionalExpression } from "../../schemata/index.js"
+import {
+    isPremiseBound,
+    type TCorePropositionalExpression,
+} from "../../schemata/index.js"
 import {
     CONTESTED,
     type TCoreDerivationStep,
@@ -97,15 +100,19 @@ export function closeUnderAcceptedOperators(
     const opAssignments = assignment.operatorAssignments
     const excludedPremiseIds = options?.excludedPremiseIds
 
-    // Collect all expressions across all premises, indexed by id
+    // Every premise's expressions, indexed by id, for reading values. An
+    // excluded premise is still read when a variable is bound to it, exactly
+    // as premise evaluation reads it.
     const exprById = new Map<string, TCorePropositionalExpression>()
     // Expression id -> the premise it belongs to
     const premiseIdOf = new Map<string, string>()
     // Children lookup: parentId -> sorted children
     const childrenOf = new Map<string, TCorePropositionalExpression[]>()
+    // The accepted steps may come only from premises not excluded.
+    const inferringExpressions: TCorePropositionalExpression[] = []
 
     for (const pm of ctx.listPremises()) {
-        if (excludedPremiseIds?.has(pm.getId())) continue
+        const excluded = excludedPremiseIds?.has(pm.getId()) === true
         for (const expr of pm.getExpressions()) {
             exprById.set(expr.id, expr)
             premiseIdOf.set(expr.id, pm.getId())
@@ -113,6 +120,48 @@ export function closeUnderAcceptedOperators(
             if (expr.type === "operator" || expr.type === "formula") {
                 childrenOf.set(expr.id, pm.getChildExpressions(expr.id))
             }
+            if (!excluded) inferringExpressions.push(expr)
+        }
+    }
+
+    // Variables whose bound premise is being read, so a binding cycle (which
+    // validation reports, but the exported closure may still be handed)
+    // reads as unknown instead of recursing forever.
+    const readingBoundVariableIds = new Set<string>()
+
+    /**
+     * The current value of a variable, read the way premise evaluation reads
+     * it (`createPremiseBoundResolver`): a variable bound to a premise of
+     * this argument takes that premise's value, evaluated over the current
+     * values; any other variable is read from them directly. Reading a bound
+     * premise is monotone in the knowledge order, as every connective is, so
+     * a step that fires from such a variable never stops firing as the
+     * closure learns more.
+     */
+    const readVariable = (variableId: string): TCoreQuadrivalentValue => {
+        const variable = ctx.getVariable(variableId)
+        if (
+            variable === undefined ||
+            !isPremiseBound(variable) ||
+            variable.boundArgumentId !== ctx.argumentId
+        ) {
+            return vars[variableId] ?? null
+        }
+        const boundRoot = ctx
+            .getPremise(variable.boundPremiseId)
+            ?.getExpressions()
+            .find((expr) => expr.parentId === null)
+        if (
+            boundRoot === undefined ||
+            readingBoundVariableIds.has(variableId)
+        ) {
+            return null
+        }
+        readingBoundVariableIds.add(variableId)
+        try {
+            return resolveValue(boundRoot.id)
+        } finally {
+            readingBoundVariableIds.delete(variableId)
         }
     }
 
@@ -126,7 +175,7 @@ export function closeUnderAcceptedOperators(
         if (!expr) return null
 
         if (expr.type === "variable") {
-            return vars[expr.variableId] ?? null
+            return readVariable(expr.variableId)
         }
 
         if (expr.type === "formula") {
@@ -185,7 +234,7 @@ export function closeUnderAcceptedOperators(
         const expr = exprById.get(exprId)
         if (!expr) return []
         if (expr.type === "variable") {
-            return (vars[expr.variableId] ?? null) === null
+            return readVariable(expr.variableId) === null
                 ? []
                 : [expr.variableId]
         }
@@ -272,7 +321,8 @@ export function closeUnderAcceptedOperators(
     while (changed) {
         changed = false
 
-        for (const [exprId, expr] of exprById) {
+        for (const expr of inferringExpressions) {
+            const exprId = expr.id
             if (expr.type !== "operator") continue
             if (expr.operator !== "implies" && expr.operator !== "iff") continue
             if (opAssignments[exprId] !== "accepted") continue

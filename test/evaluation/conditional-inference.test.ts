@@ -993,6 +993,115 @@ describe("conflicts between the reader and an accepted premise", () => {
     })
 })
 
+// A variable bound to a premise of the same argument takes that premise's
+// value. Inference reads it exactly as premise evaluation does, so a step
+// fires from it and the conflicts agree with each premise's value.
+describe("an antecedent bound to a premise", () => {
+    /** `p0` is `C`, `V` is bound to it, and `p1` is the conditional. */
+    const build = (conditional: typeof implies = implies) =>
+        buildArgument({
+            conclusion: v("B"),
+            premises: [v("C"), conditional(v("V"), v("B"))],
+            premiseBoundVariables: [{ name: "V", premise: 0 }],
+        })
+
+    it("fires the conditional when its premise holds", () => {
+        const built = build()
+        const result = evaluate(built, { C: true })
+        expect(valueOf(built, result, "B")).toBe(true)
+        expect(result.variableProvenance?.[built.variableId("B")]).toEqual({
+            value: true,
+            origin: "derived",
+            derivedBy: {
+                expressionId: built.rootIds[1],
+                premiseId: built.premiseIds[1],
+                fromVariableIds: [built.variableId("V")],
+            },
+        })
+        expect(outcome(built, result)).toEqual({
+            conclusionTrue: true,
+            assertedByReader: false,
+            reachedWithoutAssertion: true,
+            contested: [],
+        })
+        expect(result.acceptanceConflicts).toEqual([])
+    })
+
+    it("carries its premise's false through a biconditional", () => {
+        const built = build(iff)
+        const result = evaluate(built, { C: false })
+        expect(valueOf(built, result, "B")).toBe(false)
+        expect(result.acceptanceConflicts).toEqual([])
+    })
+
+    it("follows a value inference gave its premise", () => {
+        const built = buildArgument({
+            conclusion: v("B"),
+            premises: [
+                v("C"),
+                implies(v("A"), v("C")),
+                implies(v("V"), v("B")),
+            ],
+            premiseBoundVariables: [{ name: "V", premise: 0 }],
+        })
+        const result = evaluate(built, { A: true })
+        expect(valueOf(built, result, "C")).toBe(true)
+        expect(valueOf(built, result, "B")).toBe(true)
+    })
+
+    it("ignores a value the reader gave the bound variable itself, as premise evaluation does", () => {
+        const built = build()
+        const result = evaluate(built, { V: true })
+        expect(valueOf(built, result, "B")).toBeNull()
+        expect(result.supportingPremises?.[0].rootValue).toBeNull()
+        expect(result.acceptanceConflicts).toEqual([])
+    })
+
+    it("lists no conflict when its premise is false, so the conditional holds", () => {
+        const built = build()
+        const result = evaluate(built, { C: false, B: false })
+        expect(result.supportingPremises?.[0].rootValue).toBe(true)
+        expect(result.acceptanceConflicts).toEqual([])
+    })
+
+    it("lists the reader's consequent an inference from it disagrees with", () => {
+        const built = build()
+        const result = evaluate(built, { C: true, B: false })
+        expect(result.supportingPremises?.[0].rootValue).toBe(false)
+        expect(valueOf(built, result, "B")).toBe(false)
+        expect(result.acceptanceConflicts).toEqual([
+            {
+                kind: "assignmentContradicted",
+                premiseId: built.premiseIds[1],
+                expressionId: built.rootIds[1],
+                variableId: built.variableId("B"),
+                assignedValue: false,
+                inferredValue: true,
+            },
+        ])
+    })
+
+    it("is listed as unresolved, by its variable, while its premise is unknown", () => {
+        const built = build()
+        const result = evaluate(built, { B: false })
+        expect(result.supportingPremises?.[0].rootValue).toBeNull()
+        expect(result.acceptanceConflicts).toEqual([
+            {
+                kind: "antecedentUnresolved",
+                premiseId: built.premiseIds[1],
+                expressionId: childOf(
+                    built,
+                    built.premiseIds[1],
+                    built.rootIds[1],
+                    0
+                ),
+                variableId: built.variableId("V"),
+                neededValue: false,
+            },
+        ])
+    })
+})
+
 describe("the closure gives one answer whatever the order", () => {
     /** Everything a result says, keyed by claim name and premise position. */
     function namedSummary(
@@ -1073,17 +1182,40 @@ describe("the closure gives one answer whatever the order", () => {
     }[] = [
         ...readerConflictInputs,
         {
-            name: "a biconditional with its right side set",
+            name: "a biconditional with its right side set true",
             input: { conclusion: v("A"), premises: [iff(v("A"), v("B"))] },
             reader: { B: true },
         },
         {
-            name: "a biconditional with a negated right side",
+            name: "a biconditional with its right side set false",
+            input: { conclusion: v("A"), premises: [iff(v("A"), v("B"))] },
+            reader: { B: false },
+        },
+        {
+            name: "a biconditional with its left side true",
+            input: { conclusion: v("B"), premises: [iff(v("A"), v("B"))] },
+            reader: { A: true },
+        },
+        {
+            name: "a biconditional with its left side false",
+            input: { conclusion: v("B"), premises: [iff(v("A"), v("B"))] },
+            reader: { A: false },
+        },
+        {
+            name: "a biconditional with a negated right side and its left side true",
             input: {
                 conclusion: v("Z"),
                 premises: [iff(v("A"), not(v("B")))],
             },
             reader: { A: true },
+        },
+        {
+            name: "a biconditional with a negated right side and its left side false",
+            input: {
+                conclusion: v("Z"),
+                premises: [iff(v("A"), not(v("B")))],
+            },
+            reader: { A: false },
         },
         {
             name: "an explicit unknown filled by inference",

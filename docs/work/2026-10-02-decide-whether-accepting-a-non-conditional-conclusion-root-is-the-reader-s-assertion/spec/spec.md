@@ -121,7 +121,7 @@ Premise evaluation (`src/lib/core/premise/evaluation.ts`) and the satisfiability
 ### Propagation
 
 - **Rules.** The loop (lines 263-425) acts only on an accepted `implies` or `iff`. The `not`, `and`, `or` and `xor` cases are deleted (lines 282-370), with the `xor` comment. The backward half of `implies` (lines 386-395) and the right-to-left direction of `iff` are deleted.
-- **The forward step.** Read the left operand's value with `resolveValue`, as today; a compound left operand is evaluated, never written. Then:
+- **The forward step.** Read the left operand's value with `resolveValue`, as today; a compound left operand is evaluated, never written. (Corrected at implement round 2: `resolveValue` read every variable from the assignment, while premise evaluation reads a variable bound to a premise of the same argument through that premise. The closure now reads such a variable the same way, so a step fires from a premise-bound antecedent once its premise holds, and a value set on the bound variable itself is ignored, as premise evaluation ignores it. Each connective is monotone in the knowledge order, so this keeps the run order-independent.) Then:
     - `implies`: if the left value has a true component, write `true` into the consequent;
     - `iff`: if the left value is not unknown, write the left value into the consequent.
 
@@ -144,7 +144,7 @@ Premise evaluation (`src/lib/core/premise/evaluation.ts`) and the satisfiability
 
 **Name:** `acceptanceConflicts`, on `TCoreArgumentEvaluationResult`, next to the contested lists. Always present when `ok` (an empty array when there is nothing to report), never gated on `includeDiagnostics` or `includeExpressionValues`.
 
-**Which premises it looks at:** every premise that is not struck and whose **root** expression's decision is `"accepted"`. That includes the conclusion premise and derivation premises. A premise whose root is undecided is not looked at, even if a nested operator in it is accepted: only a root `implies`/`iff` infers, and the conflict this field reports is with the premise as the reader accepted it. All values are read after the closure, from the propagated assignment, so the reader's values are final and so is every inferred value.
+**Which premises it looks at:** every premise that is not struck and whose **root** expression's decision is `"accepted"`. That includes the conclusion premise and derivation premises. A premise whose root is undecided is not looked at, even if a nested operator in it is accepted: only a root `implies`/`iff` infers, and the conflict this field reports is with the premise as the reader accepted it. All values are read after the closure, from the propagated assignment, so the reader's values are final and so is every inferred value. (Corrected at implement round 2: they are read through the resolver premise evaluation uses, so a premise-bound variable takes its premise's value and every entry agrees with the premise's `rootValue`.)
 
 **Entry shape** (a union discriminated by `kind`; every entry has `kind`, `premiseId` and `expressionId`):
 
