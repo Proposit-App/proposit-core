@@ -57,13 +57,14 @@ export const GrammarRuleCodeSchema = Type.Union([
     Type.Literal("E-8"),
     Type.Literal("E-9"),
     Type.Literal("E-10"),
-    // Derivable (D-1..D-6 — 'D-7' reserved)
+    // Derivable (D-1..D-6, D-8 — 'D-7' reserved)
     Type.Literal("D-1"),
     Type.Literal("D-2"),
     Type.Literal("D-3"),
     Type.Literal("D-4"),
     Type.Literal("D-5"),
     Type.Literal("D-6"),
+    Type.Literal("D-8"),
     // Presentable (P-1..P-6)
     Type.Literal("P-1"),
     Type.Literal("P-2"),

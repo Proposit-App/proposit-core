@@ -284,7 +284,8 @@ export type TLinkAnswer = "agree" | "disagree"
  * - `tooLarge`: the expression reads more claims than the search allows.
  * - `nestedReinforce`: a reinforce of an operator below a premise's root.
  * - `nonConditionalRoot`: a reinforce of a premise root that is not `implies`
- *   or `iff`; accepting it would assert the premise, not a step.
+ *   or `iff`. A reinforce says a step holds, and only an accepted conditional
+ *   root is used to infer, so there is nothing to carry.
  * - `ignoredInConclusion`: an undercut of an operator below the conclusion's
  *   root, which evaluation ignores.
  * - `derivationOperator`: an undercut in a derivation premise, which

@@ -1052,7 +1052,7 @@ describe("evaluateArgument (standalone)", () => {
     }
 
     describe("propagateOperatorConstraints", () => {
-        it("propagates accepted AND: all children become true", () => {
+        it("derives nothing from an accepted AND", () => {
             const eng = new ArgumentEngine(ARG, aLib(), {
                 behavior: "permissive",
             })
@@ -1078,8 +1078,10 @@ describe("evaluateArgument (standalone)", () => {
                 variables: {},
                 operatorAssignments: { [andId]: "accepted" },
             })
-            expect(result[VAR_P.id]).toBe(true)
-            expect(result[VAR_Q.id]).toBe(true)
+            // Accepting a conjunction asserts no value; only a conditional
+            // infers.
+            expect(result[VAR_P.id] ?? null).toBeNull()
+            expect(result[VAR_Q.id] ?? null).toBeNull()
         })
 
         it("propagates nothing from a rejected OR", () => {
@@ -1112,36 +1114,80 @@ describe("evaluateArgument (standalone)", () => {
             expect(result[VAR_Q.id] ?? null).toBeNull()
         })
 
-        it("merges a granted step with a contradicting reader assignment", () => {
+        /** Add `P → consequent` as a premise and return its root id. */
+        function addConditional(
+            eng: ArgumentEngine,
+            negatedConsequent: boolean
+        ): string {
+            const { result: pm } = eng.createPremise({ title: "P->Q" })
+            const implId = `${pm.getId()}-impl`
+            pm.addExpression(makeOpExpr(implId, "implies"))
+            pm.addExpression(
+                makeVarExpr(`${implId}-p`, VAR_P.id, {
+                    parentId: implId,
+                    position: 0,
+                })
+            )
+            if (negatedConsequent) {
+                pm.addExpression(
+                    makeOpExpr(`${implId}-not`, "not", {
+                        parentId: implId,
+                        position: 1,
+                    })
+                )
+                pm.addExpression(
+                    makeVarExpr(`${implId}-q`, VAR_Q.id, {
+                        parentId: `${implId}-not`,
+                        position: 0,
+                    })
+                )
+            } else {
+                pm.addExpression(
+                    makeVarExpr(`${implId}-q`, VAR_Q.id, {
+                        parentId: implId,
+                        position: 1,
+                    })
+                )
+            }
+            return implId
+        }
+
+        it("never changes a reader assignment an accepted conditional contradicts", () => {
             const eng = new ArgumentEngine(ARG, aLib(), {
                 behavior: "permissive",
             })
             eng.addVariable(VAR_P)
             eng.addVariable(VAR_Q)
-            const { result: pm } = eng.createPremise({ title: "P and Q" })
-            const andId = `${pm.getId()}-and`
-            pm.addExpression(makeOpExpr(andId, "and"))
-            pm.addExpression(
-                makeVarExpr(`${andId}-p`, VAR_P.id, {
-                    parentId: andId,
-                    position: 0,
-                })
-            )
-            pm.addExpression(
-                makeVarExpr(`${andId}-q`, VAR_Q.id, {
-                    parentId: andId,
-                    position: 1,
-                })
-            )
-            const ctx = ctxFrom(eng)
-            // User says P=false; the accepted conjunction forces P=true, so
-            // the two reports merge into contested rather than one winning.
-            const result = propagateOperatorConstraints(ctx, {
-                variables: { [VAR_P.id]: false },
-                operatorAssignments: { [andId]: "accepted" },
+            const implId = addConditional(eng, false)
+            // The reader says Q=false; the accepted P → Q would infer Q=true.
+            // The reader's value always wins.
+            const result = propagateOperatorConstraints(ctxFrom(eng), {
+                variables: { [VAR_P.id]: true, [VAR_Q.id]: false },
+                operatorAssignments: { [implId]: "accepted" },
             })
-            expect(result[VAR_P.id]).toBe(CONTESTED)
-            expect(result[VAR_Q.id]).toBe(true)
+            expect(result[VAR_P.id]).toBe(true)
+            expect(result[VAR_Q.id]).toBe(false)
+        })
+
+        it("merges two accepted conditionals that fill one unknown variable both ways", () => {
+            const eng = new ArgumentEngine(ARG, aLib(), {
+                behavior: "permissive",
+            })
+            eng.addVariable(VAR_P)
+            eng.addVariable(VAR_Q)
+            const positive = addConditional(eng, false)
+            const negative = addConditional(eng, true)
+            // P → Q and P → ¬Q, with P=true: the two inferences merge into
+            // contested rather than one winning.
+            const result = propagateOperatorConstraints(ctxFrom(eng), {
+                variables: { [VAR_P.id]: true },
+                operatorAssignments: {
+                    [positive]: "accepted",
+                    [negative]: "accepted",
+                },
+            })
+            expect(result[VAR_P.id]).toBe(true)
+            expect(result[VAR_Q.id]).toBe(CONTESTED)
         })
 
         it("returns unchanged variables when no operator assignments given", () => {

@@ -35,8 +35,8 @@ It has no notion of users, sessions or storage. It ships no user interface and n
 - **Build trees in `"permissive"` behavior.** In the default `"assistive"` behavior the engine tidies the tree after every change. That tidying deletes an operator that has no children yet, so the next child you add fails with "Parent expression … does not exist". Call `engine.setBehavior("permissive")`, build the tree, then call `engine.setBehavior("assistive")` and `engine.normalize()`.
 - **Mutations throw only for broken structure.** Anything else is reported by `engine.validate(tier)` and never thrown.
 - **Every mutating method returns `{ result, changes }`.** `changes` is the changeset (see [persistence](docs/persistence.md)).
-- **Evaluation can report four values, not three.** A reader assigns `true`, `false` or `null` (unknown), but a result can also be `"contested"` (forced both true and false).
-- **An operator decision is not a truth value.** `"rejected"` takes the whole premise out of consideration. It does not make anything false.
+- **Evaluation can report four values, not three.** A reader assigns `true`, `false` or `null` (unknown), but a result can also be `"contested"` (two accepted steps filled an unknown variable both true and false).
+- **An operator decision is not a truth value.** `"accepted"` sets no value: only an accepted `implies` or `iff` infers, left to right, into variables the reader left unknown, and a reader's own value is never changed (a disagreement is listed in `acceptanceConflicts`). `"rejected"` takes the whole premise out of consideration. It does not make anything false.
 - **Axiomatic claims are always true.** Assigning a value to an axiom-bound variable throws `AXIOM_VARIABLE_ASSIGNMENT_FORBIDDEN`. Citation-bound variables can be assigned.
 - **One claim can have several variables.** Use `getVariableIdsForClaim`, not a `find` that picks the first one.
 - **`respondsTo` is not an extra.** It is fixed when the engine is built and changed only by `rebaseResponse`. `getExtras()` leaves it out, `setExtras` keeps it, and `setExtras({ respondsTo })` throws.

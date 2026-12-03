@@ -70,6 +70,11 @@ export interface TBuildArgumentInput {
      * times as needed to create it (default 0).
      */
     extraVariables?: { name: string; claim: string; version?: number }[]
+    /**
+     * Variables bound to one of `premises`, by its index there. Each is
+     * created right after that premise, so only a later premise may name it.
+     */
+    premiseBoundVariables?: { name: string; premise: number }[]
 }
 
 export interface TBuiltArgument {
@@ -92,9 +97,17 @@ export function buildArgument(input: TBuildArgumentInput): TBuiltArgument {
     })
 
     const variableIds = new Map<string, string>()
+    const premiseBoundNames = new Set(
+        (input.premiseBoundVariables ?? []).map((bound) => bound.name)
+    )
     const variableIdFor = (name: string): string => {
         const existing = variableIds.get(name)
         if (existing !== undefined) return existing
+        if (premiseBoundNames.has(name)) {
+            throw new Error(
+                `"${name}" is bound to a premise built after the tree naming it.`
+            )
+        }
         const claim = claimLib.create({
             id: `claim-${name}`,
             type: input.claimTypes?.[name] ?? "normal",
@@ -167,10 +180,24 @@ export function buildArgument(input: TBuildArgumentInput): TBuiltArgument {
 
     const premiseIds: string[] = []
     const rootIds: string[] = []
-    for (const tree of input.premises ?? []) {
+    for (const [index, tree] of (input.premises ?? []).entries()) {
         const { result: premise } = engine.createPremise()
         rootIds.push(addTree(premise, tree, null, 0))
         premiseIds.push(premise.getId())
+        for (const bound of input.premiseBoundVariables ?? []) {
+            if (bound.premise !== index) continue
+            const variableId = `var-${bound.name}`
+            engine.bindVariableToPremise({
+                id: variableId,
+                argumentId: argument.id,
+                argumentVersion: argument.version,
+                symbol: bound.name,
+                boundPremiseId: premise.getId(),
+                boundArgumentId: argument.id,
+                boundArgumentVersion: argument.version,
+            })
+            variableIds.set(bound.name, variableId)
+        }
     }
     for (const derivation of input.derivations ?? []) {
         variableIdFor(derivation.derivedClaim)

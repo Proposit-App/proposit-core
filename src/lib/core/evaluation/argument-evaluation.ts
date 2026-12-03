@@ -6,6 +6,9 @@ import {
 } from "../../schemata/index.js"
 import {
     CONTESTED,
+    EVALUATION_RULES_VERSION,
+    type TCoreAcceptanceConflict,
+    type TCoreAssignedBy,
     type TCoreArgumentEvaluationOptions,
     type TCoreArgumentEvaluationResult,
     type TCoreCounterexample,
@@ -13,6 +16,8 @@ import {
     type TCoreQuadrivalentValue,
     type TCoreResolvedAssignment,
     type TCoreResolvedVariableValues,
+    type TCoreTrivalentValue,
+    type TCoreUnresolvedAcceptance,
     type TCoreValueAttribution,
     type TCoreValidityCheckOptions,
     type TCoreValidityCheckResult,
@@ -26,9 +31,12 @@ import {
     belnapXor,
     belnapImplies,
     belnapIff,
+    hasFalseComponent,
+    hasTrueComponent,
     joinKnowledge,
 } from "./belnap.js"
-import { createPremiseBoundResolver } from "./premise-resolver.js"
+import { resolveConsequentTarget, resolveInferenceRoot } from "./consequent.js"
+import { getInternallyBoundPremiseId } from "./premise-resolver.js"
 import {
     closeUnderAcceptedOperators,
     propagateOperatorConstraints,
@@ -88,7 +96,8 @@ export interface TEvaluablePremise {
      *
      * **The result must depend only on the variables this premise reaches** —
      * those named by `getExpressions()`, plus, transitively, those reached by
-     * the premise behind any internally premise-bound variable among them.
+     * the premise behind any internally premise-bound variable among them,
+     * unless the satisfiability search gives that variable a value itself.
      * Reading a variable outside that set is outside the contract even though
      * the whole assignment is in scope, and the type cannot express the
      * restriction.
@@ -132,7 +141,7 @@ export interface TEvaluablePremise {
 export function evaluateSubtree(
     rootExpressionId: string,
     getExpression: (id: string) => TCorePropositionalExpression | undefined,
-    getChildren: (parentId: string) => TCorePropositionalExpression[],
+    getChildren: (parentId: string) => readonly TCorePropositionalExpression[],
     variables: TCoreResolvedVariableValues
 ): TCoreQuadrivalentValue {
     const expr = getExpression(rootExpressionId)
@@ -181,6 +190,172 @@ export function evaluateSubtree(
                 : null
         default:
             return null
+    }
+}
+
+/** The variables named in an expression subtree, once each, in reading order. */
+function listSubtreeVariableIds(
+    expression: TCorePropositionalExpression,
+    getChildren: (parentId: string) => readonly TCorePropositionalExpression[]
+): string[] {
+    if (expression.type === "variable") return [expression.variableId]
+    return [
+        ...new Set(
+            getChildren(expression.id).flatMap((child) =>
+                listSubtreeVariableIds(child, getChildren)
+            )
+        ),
+    ]
+}
+
+/**
+ * What the result reports about the premises whose root the reader accepted:
+ * `acceptanceConflicts` and `unresolvedAcceptances`. A premise appears at most
+ * once across the two.
+ *
+ * Every value is read from `variables`, the values inference ended with, which
+ * premise evaluation reads too, so a report always agrees with the premise's
+ * `rootValue`.
+ */
+function collectAcceptanceReports(
+    premises: readonly TEvaluablePremise[],
+    input: {
+        variables: TCoreResolvedVariableValues
+        /**
+         * The value assigned to a variable before inference, or `null` when
+         * there is none that evaluation reads.
+         */
+        assignedValueOf: (variableId: string) => TCoreTrivalentValue
+        assignedByOf: (variableId: string) => TCoreAssignedBy
+        operatorAssignments: TCoreExpressionAssignment["operatorAssignments"]
+        struckIds: ReadonlySet<string>
+        rootValues: ReadonlyMap<string, TCoreQuadrivalentValue>
+    }
+): {
+    acceptanceConflicts: TCoreAcceptanceConflict[]
+    unresolvedAcceptances: TCoreUnresolvedAcceptance[]
+} {
+    const acceptanceConflicts: TCoreAcceptanceConflict[] = []
+    const unresolvedAcceptances: TCoreUnresolvedAcceptance[] = []
+
+    for (const premise of premises) {
+        const premiseId = premise.getId()
+        if (input.struckIds.has(premiseId)) continue
+        const expressions = premise.getExpressions()
+        const getChildren = (parentId: string) =>
+            premise.getChildExpressions(parentId)
+        const root = resolveInferenceRoot(expressions, getChildren)
+        if (root?.type !== "operator") continue
+        if (input.operatorAssignments[root.id] !== "accepted") continue
+
+        const premiseIsFalse = input.rootValues.get(premiseId) === false
+        const operands = getChildren(root.id)
+        if (
+            (root.operator === "implies" || root.operator === "iff") &&
+            operands.length >= 2
+        ) {
+            const [antecedent, consequent] = operands
+            const target = resolveConsequentTarget(consequent, getChildren)
+
+            if (target === undefined) {
+                // Nothing can be inferred into this right side. A derivation
+                // premise's shape is `D-1`'s to report.
+                if (
+                    !premiseIsFalse &&
+                    premise.getPremiseType?.() !== "derivation"
+                ) {
+                    acceptanceConflicts.push({
+                        kind: "acceptedPremiseInert",
+                        premiseId,
+                        expressionId: consequent.id,
+                    })
+                }
+            } else {
+                const expressionById = new Map(
+                    expressions.map((expression) => [expression.id, expression])
+                )
+                const valueOf = (expressionId: string) =>
+                    evaluateSubtree(
+                        expressionId,
+                        (id) => expressionById.get(id),
+                        getChildren,
+                        input.variables
+                    )
+                const antecedentValue = valueOf(antecedent.id)
+                const antecedentVariableIds = listSubtreeVariableIds(
+                    antecedent,
+                    getChildren
+                )
+
+                // The step fires into a variable that already had a value,
+                // and would write one that disagrees with it.
+                const inferred: TCoreQuadrivalentValue =
+                    root.operator === "implies"
+                        ? hasTrueComponent(antecedentValue)
+                            ? true
+                            : null
+                        : antecedentValue
+                const written = target.negated ? belnapNot(inferred) : inferred
+                const assigned = input.assignedValueOf(target.variableId)
+                if (
+                    (assigned === true && hasFalseComponent(written)) ||
+                    (assigned === false && hasTrueComponent(written))
+                ) {
+                    acceptanceConflicts.push({
+                        kind: "assignmentContradicted",
+                        premiseId,
+                        expressionId: root.id,
+                        variableId: target.variableId,
+                        assignedValue: assigned,
+                        assignedBy: input.assignedByOf(target.variableId),
+                        inferredValue: written,
+                        fromVariableIds: antecedentVariableIds.filter(
+                            (id) => (input.variables[id] ?? null) !== null
+                        ),
+                    })
+                    continue
+                }
+
+                // The premise needs its left side to take a value inference
+                // will not run backward to supply.
+                const consequentValue = valueOf(consequent.id)
+                if (
+                    antecedentValue === null &&
+                    (consequentValue === false ||
+                        (root.operator === "iff" && consequentValue === true))
+                ) {
+                    unresolvedAcceptances.push({
+                        premiseId,
+                        expressionId: antecedent.id,
+                        variableIds: antecedentVariableIds,
+                        neededValue: consequentValue,
+                    })
+                    continue
+                }
+            }
+        }
+
+        if (premiseIsFalse) {
+            acceptanceConflicts.push({
+                kind: "acceptedPremiseFalse",
+                premiseId,
+                expressionId: root.id,
+            })
+        }
+    }
+
+    return {
+        acceptanceConflicts: acceptanceConflicts.sort(
+            (a, b) =>
+                a.premiseId.localeCompare(b.premiseId) ||
+                a.kind.localeCompare(b.kind) ||
+                a.expressionId.localeCompare(b.expressionId)
+        ),
+        unresolvedAcceptances: unresolvedAcceptances.sort(
+            (a, b) =>
+                a.premiseId.localeCompare(b.premiseId) ||
+                a.expressionId.localeCompare(b.expressionId)
+        ),
     }
 }
 
@@ -317,9 +492,9 @@ export function evaluateArgument(
     const struckIds = new Set(struckPremiseIds)
 
     // A rejection of the conclusion premise's root step withholds the final
-    // inference. It is reported here and nowhere else: the conclusion premise
-    // is not struck and every aggregate keeps its value, because an operator
-    // decision is never a truth value. A rejection of a nested operator in the
+    // inference. The conclusion premise is not struck and is evaluated as
+    // usual, because an operator decision is never a truth value; only a
+    // variable bound to it is affected, below. A rejection of a nested operator in the
     // conclusion premise stays ignored. Formula (parenthesis) nodes at the
     // root are looked through, so the step is the first expression below them.
     const conclusionExpressions = conclusion.getExpressions()
@@ -337,6 +512,12 @@ export function evaluateArgument(
         conclusionRootId !== undefined &&
         assignment.operatorAssignments[conclusionRootId] === "rejected"
 
+    // A variable bound to a rejected premise takes nothing from it, so the
+    // premise cannot help prove anything through the variable. That covers the
+    // struck premises and a conclusion whose root step is rejected.
+    const unreadPremiseIds = new Set(struckIds)
+    if (conclusionInferenceRejected) unreadPremiseIds.add(conclusion.getId())
+
     try {
         const premiseSetSatisfiable =
             options?.premiseSetSatisfiable !== undefined
@@ -346,7 +527,21 @@ export function evaluateArgument(
                           ...supportingPremises,
                           ...constraintPremises,
                       ].filter((pm) => !struckIds.has(pm.getId())),
-                      freeVariableIds: referencedVariableIds,
+                      // A variable bound to a rejected premise can be true or
+                      // false here, like an ordinary claim.
+                      freeVariableIds: [
+                          ...referencedVariableIds,
+                          ...allVariableIds.filter((vid) => {
+                              const premiseId = getInternallyBoundPremiseId(
+                                  ctx,
+                                  vid
+                              )
+                              return (
+                                  premiseId !== undefined &&
+                                  unreadPremiseIds.has(premiseId)
+                              )
+                          }),
+                      ],
                       // Deliberately not `forcedTrueVariableIds`. That set
                       // also decides what counts as a reader's assertion, and
                       // a citation belongs in this question but not that one.
@@ -355,26 +550,32 @@ export function evaluateArgument(
                           options?.forcedTrueVariableIds,
                   })
 
-        // Contradicting premises license nothing: exclude every premise from
-        // the closure so the reader is shown only what they asserted.
+        // Contradicting premises license nothing: run the closure with no
+        // accepted step, so the reader is shown only what they asserted. The
+        // excluded premises stay the struck ones, because a variable bound to
+        // any other premise still takes that premise's value.
         const derivationSuppressed = premiseSetSatisfiable === false
-        const closureExclusions = derivationSuppressed
-            ? new Set(ctx.listPremises().map((pm) => pm.getId()))
-            : struckIds
-        const propagation = closeUnderAcceptedOperators(ctx, assignment, {
-            excludedPremiseIds: closureExclusions,
-        })
+        const closureAssignment: TCoreExpressionAssignment =
+            derivationSuppressed
+                ? { variables: assignment.variables, operatorAssignments: {} }
+                : assignment
+        const closureOptions = {
+            excludedPremiseIds: struckIds,
+            unreadPremiseIds,
+        }
+        const propagation = closeUnderAcceptedOperators(
+            ctx,
+            closureAssignment,
+            closureOptions
+        )
         const propagatedAssignment: TCoreResolvedAssignment = {
             variables: propagation.variables,
             operatorAssignments: assignment.operatorAssignments,
         }
 
-        const resolver = createPremiseBoundResolver(ctx, propagatedAssignment)
-
-        const evalOpts = {
-            strictUnknownKeys: false,
-            resolver,
-        }
+        // No resolver: the closure has already worked out the one value each
+        // premise-bound variable has, inference included.
+        const evalOpts = { strictUnknownKeys: false }
         const conclusionEvaluation = conclusion.evaluate(
             propagatedAssignment,
             evalOpts
@@ -469,6 +670,33 @@ export function evaluateArgument(
             .map(([claimId]) => claimId)
             .sort()
 
+        const { acceptanceConflicts, unresolvedAcceptances } =
+            collectAcceptanceReports(allRelevantPremises, {
+                variables: propagation.variables,
+                assignedValueOf: (variableId) =>
+                    getInternallyBoundPremiseId(ctx, variableId) === undefined
+                        ? (assignment.variables[variableId] ?? null)
+                        : null,
+                assignedByOf: (variableId) =>
+                    options?.forcedTrueVariableIds?.has(variableId) === true
+                        ? "axiom"
+                        : options?.defaultVariableIds?.has(variableId) === true
+                          ? "default"
+                          : "reader",
+                operatorAssignments: assignment.operatorAssignments,
+                struckIds,
+                rootValues: new Map(
+                    [
+                        conclusionEvaluation,
+                        ...supportingEvaluations,
+                        ...constraintEvaluations,
+                    ].map((result) => [
+                        result.premiseId,
+                        result.rootValue ?? null,
+                    ])
+                ),
+            })
+
         const includeExpressionValues = options?.includeExpressionValues ?? true
         const includeDiagnostics = options?.includeDiagnostics ?? true
 
@@ -479,22 +707,47 @@ export function evaluateArgument(
         const isReaderAsserted = (variableId: string): boolean =>
             forcedTrueVariableIds?.has(variableId) !== true &&
             (assignment.variables[variableId] ?? null) !== null
+        // Only an accepted `implies` or `iff` infers, so nothing can be
+        // derived unless one is accepted.
+        const operatorOf = new Map<string, string>()
+        for (const pm of ctx.listPremises()) {
+            for (const expr of pm.getExpressions()) {
+                if (expr.type === "operator")
+                    operatorOf.set(expr.id, expr.operator)
+            }
+        }
         const canDerive =
             !derivationSuppressed &&
-            Object.values(assignment.operatorAssignments).includes("accepted")
+            Object.entries(assignment.operatorAssignments).some(
+                ([expressionId, decision]) => {
+                    if (decision !== "accepted") return false
+                    const operator = operatorOf.get(expressionId)
+                    return operator === "implies" || operator === "iff"
+                }
+            )
+        // With nothing to derive, the closure of a seed is the seed itself,
+        // except for the value of a premise-bound variable.
+        const needsClosure =
+            canDerive ||
+            conclusion
+                .getExpressions()
+                .some(
+                    (expr) =>
+                        expr.type === "variable" &&
+                        getInternallyBoundPremiseId(ctx, expr.variableId) !==
+                            undefined
+                )
         const withhold = (
             withheldVariableIds: ReadonlySet<string>
         ): TCoreResolvedVariableValues => {
-            if (!canDerive) {
-                // Nothing can be derived, so closure is the seed minus what
-                // was withheld.
+            if (!needsClosure) {
                 const reduced = { ...assignment.variables }
                 for (const variableId of withheldVariableIds)
                     delete reduced[variableId]
                 return reduced
             }
-            return closeUnderAcceptedOperators(ctx, assignment, {
-                excludedPremiseIds: closureExclusions,
+            return closeUnderAcceptedOperators(ctx, closureAssignment, {
+                ...closureOptions,
                 withheldVariableIds,
             }).variables
         }
@@ -519,7 +772,6 @@ export function evaluateArgument(
             }
             const rootValue = conclusion.evaluate(counterfactual, {
                 strictUnknownKeys: false,
-                resolver: createPremiseBoundResolver(ctx, counterfactual),
             }).rootValue
             reachedWithoutAssertion = (rootValue ?? null) === true
         }
@@ -529,7 +781,8 @@ export function evaluateArgument(
         }
 
         // One closure per reader-asserted claim, and only when something could
-        // have been derived at all.
+        // have been derived at all: some conditional is accepted and the
+        // premise set is not contradictory.
         const claimAttribution =
             includeDiagnostics && canDerive
                 ? Object.fromEntries(
@@ -611,6 +864,9 @@ export function evaluateArgument(
             premisesHoldConclusionFalse,
             contestedVariableIds,
             contestedClaimIds,
+            acceptanceConflicts,
+            unresolvedAcceptances,
+            evaluationRulesVersion: EVALUATION_RULES_VERSION,
             conclusionAttribution,
             claimAttribution,
             premiseSetSatisfiable,

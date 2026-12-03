@@ -79,8 +79,8 @@ function truthFillColor(
     if (value === true && vacuous) return '"#fff3cd"' // yellow for vacuous truth
     if (value === true) return '"#d4edda"'
     if (value === false) return '"#f8d7da"'
-    // Contested is not a shade of unknown: the reader's own inputs force this
-    // both true and false, and only they can resolve it.
+    // Contested is not a shade of unknown: two steps the reader accepted fill
+    // this both true and false, and only the reader can resolve it.
     if (value === CONTESTED) return '"#e6d9f2"'
     return '"#e2e3e5"'
 }
