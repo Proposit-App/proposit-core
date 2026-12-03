@@ -28,6 +28,10 @@ On 2026-12-03, after the first consumer's review, the maintainer decided three m
 - **L.** An accepted `implies` or `iff` whose right side fails `D-8` infers nothing, and the result says so: a new kind, `acceptedPremiseInert`.
 - **M.** Every successful result carries `evaluationRulesVersion`, an integer raised whenever inference or evaluation rules change, also exported as a constant.
 
+Later on 2026-12-03 the maintainer decided one more thing. It replaces the choice implement round 3 recorded, that an accepted `A → V` infers nothing, which rested on a wrong account of what the code did before this item:
+
+- **N.** An accepted conditional may conclude a variable bound to a premise of the same argument. With `A → V` and `V → B` accepted and `A` true, `B` comes out true, as it did before this item. Premise evaluation may change so that everything reads the same value for `V`. The rule is under "Variables bound to a premise".
+
 ### What accepting and rejecting mean
 
 These are the maintainer's definitions, and everything above follows from them.
@@ -127,7 +131,7 @@ Premise evaluation (`src/lib/core/premise/evaluation.ts`) and the satisfiability
 ### Propagation
 
 - **Rules.** The loop (lines 263-425) acts only on an accepted `implies` or `iff`. The `not`, `and`, `or` and `xor` cases are deleted (lines 282-370), with the `xor` comment. The backward half of `implies` (lines 386-395) and the right-to-left direction of `iff` are deleted.
-- **The forward step.** Read the left operand's value with `resolveValue`, as today; a compound left operand is evaluated, never written. (Corrected at implement round 2: `resolveValue` read every variable from the assignment, while premise evaluation reads a variable bound to a premise of the same argument through that premise. The closure now reads such a variable the same way, so a step fires from a premise-bound antecedent once its premise holds, and a value set on the bound variable itself is ignored, as premise evaluation ignores it. One inference is lost by this: with `A → V` and `V → B` accepted and `A` true, `B` used to be reached through the value written into `V`, and now is not, because `V` keeps its premise's value. Each connective is monotone in the knowledge order, so this keeps the run order-independent.) Then:
+- **The forward step.** Read the left operand's value with `resolveValue`, as today; a compound left operand is evaluated, never written. A variable bound to a premise of the same argument has the value described under "Variables bound to a premise". Then:
     - `implies`: if the left value has a true component, write `true` into the consequent;
     - `iff`: if the left value is not unknown, write the left value into the consequent.
 
@@ -140,9 +144,23 @@ Premise evaluation (`src/lib/core/premise/evaluation.ts`) and the satisfiability
 - **Provenance.** A reader-set variable is always `asserted` and never `contested`. A filled variable is `derived`, naming the step. A variable two steps fill both ways is `contested`, naming both. Lines 441-465 keep their logic.
 - **Axioms and defaults.** The engine seeds axiom-bound variables `true` in `assignment.variables` before the closure runs (`argument-engine.ts:3143-3152`), so they are in the reader set: inference never contests an axiom, and an accepted step that implies one false is reported as a conflict. The same holds for any value `evaluateWithDefaults` seeds, such as a citation's default `true`.
 
+### Variables bound to a premise (decision N)
+
+`V` is a variable bound to a premise of the same argument.
+
+1. **Settled by the set values.** Before any step runs, the closure works out each such variable's premise from the set values alone (the reader's, axioms and defaults). Where that gives `true` or `false`, the variable is settled: steps never write into it, exactly like a variable the reader assigned.
+2. **Otherwise joined.** The variable's value is the join, in the knowledge order, of its premise's current value and whatever accepted steps write into it. Two opposite values give `CONTESTED`.
+3. **One value, read everywhere.** The closure returns the value with every other variable's. Premise evaluation, the conflict and unresolved checks and the attribution reruns read it from there; a rerun reads its own closure's values. `createPremiseBoundResolver` is left to the satisfiability search, which infers nothing and does not change.
+4. **Nothing flows backward** from `V` into the variables of its premise. A value the reader sets on `V` itself is ignored.
+5. **Reports.** An accepted `A → V` that disagrees with a settled `V` makes its premise false and is listed as `acceptedPremiseFalse`. It is never `assignmentContradicted`, because nobody assigned `V`. `D-8` accepts `V` as a right side, so the premise is not inert.
+
+**How it is computed.** Reading a premise is one more monotone rule: join the premise's current value into `V`, in the same loop as the accepted steps. A settled value cannot change later: it was worked out from values that are fixed for the run, and a connective that gives `true` or `false` while some operands are unknown gives the same value whatever they become. So the run reaches one fixed point in any visiting order, a variable bound to a premise that names another bound variable follows it, and a binding cycle (which the engine refuses to build) terminates.
+
+**Provenance.** `closeUnderAcceptedOperators` gives such a variable a provenance entry only when an accepted step wrote into it, and `contestedVariableIds` lists it only then. A premise contested on its own account is already recorded by the contested variables in it.
+
 ### Contested values after the change
 
-- **`contestedVariableIds`** lists only variables outside the reader set that two inferences fill both ways. With forward-only inference that needs two premises whose consequents are the same variable, as in row 16 (`A → C` and `A → ¬C`, `A` true).
+- **`contestedVariableIds`** lists only variables outside the reader set that two inferences fill both ways. With forward-only inference that needs two premises whose consequents are the same variable, as in row 16 (`A → C` and `A → ¬C`, `A` true), or a step into a premise-bound variable that disagrees with what inference made of its premise.
 - **`contestedClaimIds`** still joins per claim. Two variables of one claim can still settle opposite ways, one by the reader and one by inference, or both by the reader; that still lists the claim.
 - **`docs/api-reference.md:402`** is reworded: `contestedVariableIds` records conflicts between inferences; conflicts between the reader and an accepted premise are in `acceptanceConflicts`.
 
@@ -153,7 +171,7 @@ Two fields on `TCoreArgumentEvaluationResult`, both always present when `ok` (an
 - `acceptanceConflicts: TCoreAcceptanceConflict[]`, sorted by `premiseId`, then `kind`, then `expressionId`;
 - `unresolvedAcceptances: TCoreUnresolvedAcceptance[]`, sorted by `premiseId`, then `expressionId`.
 
-**Which premises they look at:** every premise that is not struck and whose **root** expression's decision is `"accepted"`, the conclusion premise and derivation premises included. A premise whose root is undecided is not looked at, even if a nested operator in it is accepted. Values are read after the closure, through the resolver premise evaluation uses, so a premise-bound variable takes its premise's value. Both are computed under suppression too.
+**Which premises they look at:** every premise that is not struck and whose **root** expression's decision is `"accepted"`, the conclusion premise and derivation premises included. A premise whose root is undecided is not looked at, even if a nested operator in it is accepted. Values are those the closure returns, which premise evaluation reads too. Both are computed under suppression too.
 
 **At most one entry per premise across both fields.**
 
@@ -191,7 +209,7 @@ interface TCoreUnresolvedAcceptance {
 Checked in this order, for each premise:
 
 1. **Right side fails `D-8`** (root `implies` or `iff`): `acceptedPremiseFalse` when the premise's value is `false`, otherwise `acceptedPremiseInert`. Never an `unresolvedAcceptances` entry. A derivation premise never reports inert; `D-1` covers it.
-2. **`assignmentContradicted`:** the forward step fires, and the consequent's variable holds an assigned value that the written value (after the negation flip) disagrees with. Row 9. A value assigned to a variable bound to a premise of the same argument does not count: evaluation ignores it and reads the premise.
+2. **`assignmentContradicted`:** the forward step fires, and the consequent's variable holds an assigned value that the written value (after the negation flip) disagrees with. Row 9. A value assigned to a variable bound to a premise of the same argument does not count: evaluation ignores it.
 3. **`unresolvedAcceptances`:** the antecedent is unknown, and the premise needs it to take a value: `false` for an `implies` whose consequent is `false`; the consequent's value for an `iff` whose consequent is `true` or `false`. Rows 18 to 20. `variableIds` lists the variables in the left side and does not claim that each needs a value. A contested side is not reported here.
 4. **`acceptedPremiseFalse`:** the premise's value is `false` and nothing above explains it. Rows 4 and 10c. An `and`, `or`, `xor` or `not` root is never inert: it only restricts values.
 
@@ -223,6 +241,8 @@ Checked in this order, for each premise:
 
 - **`canDerive`** (`argument-evaluation.ts:482-484`): derivation is not suppressed, and some accepted operator is an `implies` or `iff`.
 - **`acceptanceConflicts`** is computed after the closure and the premise evaluations, from the propagated assignment, the decisions and `struckIds`.
+
+- **Premise evaluation** reads a premise-bound variable's value from the closure's result instead of evaluating its premise again (decision N).
 
 Nothing else in `evaluateArgument` changes.
 
@@ -282,6 +302,15 @@ All cases are built with `buildArgument` from `test/evaluation/fixtures.ts`, wit
 10. **Carrying unchanged.** `carryAnswers` gives the same output. `test/core/response-carry.test.ts` passes, with one exception: the `mergeCarriedInput` test "a carried value the argument's accepted steps contradict comes out contested" asserts an evaluation result, not carrying output, and is changed to expect the carried value to stand and an `assignmentContradicted` entry.
 11. **Whole repository.** `pnpm run check` passes. The API surface changes only by the fields, types, constant and option listed under Capability changes, and the `D-8` literal, recorded with `pnpm run api-surface:update`.
 12. **Documentation.** After the change, `AGENTS.md`, `README.md`, `docs/api-reference.md`, `docs/Proposit_Grammar.md`, `src/` and `skills/` contain no claim that an accepted `and`, `not`, `or` or `xor` forces a value, that inference runs backward (modus tollens, right-to-left `iff`), or that an inference can contest or change a value the reader assigned. Search for "accepted `and`", "accepted `not`", "accepted `A ∨ B`", "accept `¬A`", "forces its children", "contrapositive", "modus tollens", "backward", "reader's own" and "contested", and read each hit.
+13. **Variables bound to a premise.** With `V` bound to premise `C`, and `A → V` and `V → B` accepted:
+    - `A` true, `C` unknown: `B` is `true`, both conditionals evaluate `true`, the conclusion `B` is reached without assertion, and nothing is reported. `A → ¬V` with `V ↔ B` gives `B` false.
+    - `A` true, `C` false: `V` stays `false`, `B` stays unknown, and `A → V` is the only entry, `acceptedPremiseFalse`.
+    - `A` true, and inference makes `C` false: `V` is `CONTESTED` and listed in `contestedVariableIds`.
+    - `C` keeps its own value in every case, and a value set on `V` changes nothing.
+    - With `W` bound to a premise naming `V`, `W` follows `V`.
+    - An attribution rerun that withholds the value settling `V` lets the step write into `V`.
+    - `premiseSetSatisfiable` is the same with and without the acceptances.
+    - Each gives one result over 300 fresh builds and with the conditionals added in reverse. A binding cycle given to `closeUnderAcceptedOperators` terminates, with one answer in either premise order.
 
 ## Risks
 
@@ -293,4 +322,4 @@ All cases are built with `buildArgument` from `test/evaluation/fixtures.ts`, wit
 - **Consumers that stored results.** Results move for any input with a non-conditional acceptance (whole-premise acceptance is the common source), with backward inference, or where the reader's values disagree with an accepted inference. `CONTESTED` reader values disappear. The release notes give before and after values for rows 1, 9, 13, 15, 19 and 20.
 - **Lost results.** Users relying on disjunctive syllogism through an accepted `or`, on modus tollens, or on a compound consequent lose those values. The release notes say how to write each as conditionals.
 - **Consumers gating on Derivable.** A consumer that validates at Derivable before storing would refuse an argument with a compound consequent until it is rewritten. The release notes say so.
-- **Monotonicity.** It rests on the reader set being fixed for the whole run. The `AGENTS.md` rewrite states this, and criterion 7 pins it.
+- **Monotonicity.** It rests on the reader set, and the premise-bound variables the set values settle, being fixed for the whole run. The `AGENTS.md` rewrite states this, and criterion 7 pins it.

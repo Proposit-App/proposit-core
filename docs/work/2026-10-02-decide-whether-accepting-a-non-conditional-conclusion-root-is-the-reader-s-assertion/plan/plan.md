@@ -67,7 +67,7 @@ All TypeScript follows the `brain-style` skill (TypeScript sub-skill). Test titl
 
    Files:
    - `src/lib/types/evaluation.ts`: the `TCoreAcceptanceConflict` union exactly as in the spec's Design, with JSDoc for each kind; the field `acceptanceConflicts?: TCoreAcceptanceConflict[]` after `contestedClaimIds`, documented as always present when `ok`, not gated, and sorted. Export the type from `src/lib/index.ts` beside the other evaluation types.
-   - `src/lib/core/evaluation/argument-evaluation.ts`: compute it after the closure, from the propagated assignment, `assignment.variables` (the reader set: non-null values after withholding, the same rule the closure uses), the decisions and `struckIds`. For each premise not struck whose root is `"accepted"`: evaluate the antecedent and consequent with the same value reader the closure uses (`resolveValue`); apply the three conditions in the spec's order. (Corrected at implement round 2: neither reader resolved a premise-bound variable through its premise, as premise evaluation does. The check now passes premise evaluation's resolver to `evaluateSubtree`, and the closure's `resolveValue` reads such a variable through its premise.) Sort, and add the field to the returned result.
+   - `src/lib/core/evaluation/argument-evaluation.ts`: compute it after the closure, from the propagated assignment, `assignment.variables` (the reader set: non-null values after withholding, the same rule the closure uses), the decisions and `struckIds`. For each premise not struck whose root is `"accepted"`: evaluate the antecedent and consequent with the same value reader the closure uses (`resolveValue`); apply the three conditions in the spec's order. (Corrected at implement round 2: neither reader resolved a premise-bound variable through its premise, as premise evaluation does. The check now passes premise evaluation's resolver to `evaluateSubtree`, and the closure's `resolveValue` reads such a variable through its premise. Step 10 replaces this.) Sort, and add the field to the returned result.
 
    Done when all of step 1's files pass after the casts are removed, `pnpm exec vitest run` passes, and `pnpm run api-surface:update` records exactly the new type and the new field (check the diff of `docs/api-surface.txt`). (Corrected at implement: the surface file does not list the members of a union type, so the `D-8` literal does not appear in it.)
 
@@ -128,6 +128,15 @@ All TypeScript follows the `brain-style` skill (TypeScript sub-skill). Test titl
 
    Done when spec criteria 1, 5 and 11 hold, and `pnpm run check` and the smoke test pass.
 
+10. **Let an accepted step conclude a premise-bound variable** (decision N, added 2026-12-03; replaces round 3's choice that `A → V` infers nothing, and every earlier note here about reading such a variable through `createPremiseBoundResolver`).
+
+    - Tests first, in `test/evaluation/conditional-inference.test.ts`: spec criterion 13. The test that pins the lost chain is replaced.
+    - `src/lib/core/evaluation/propagation.ts`: drop a seeded value on a premise-bound variable, settle the ones the set values decide, and join the others' premise values in the main loop.
+    - `src/lib/core/evaluation/argument-evaluation.ts`: premise evaluation, the report check and the attribution reruns read the closure's values. `evaluateSubtree` loses the `readVariable` argument added for the report check.
+    - Documentation Sync again: the release notes compare with the last release, so the text about a lost chain goes.
+
+    Done when spec criterion 13 holds, criteria 1-12 still hold, and `pnpm run check` and the smoke test pass.
+
 ## Traceability
 
 | Spec criterion | Steps |
@@ -143,6 +152,7 @@ All TypeScript follows the `brain-style` skill (TypeScript sub-skill). Test titl
 | 10 (carrying) | 3, 6 |
 | 11 | 5, 8 |
 | 12 | 7 |
+| 13 (premise-bound variables) | 10 |
 
 ## Verification
 
