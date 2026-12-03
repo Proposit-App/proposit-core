@@ -31,33 +31,44 @@
     - `claimAttribution` is now omitted when no `implies` or `iff` is
       accepted, as its documentation always said.
     - **An accepted conditional whose left side is a variable bound to
-      another premise of the same argument now infers.** This is a
-      sub-conclusion used as an antecedent: `V` is bound with
-      `bindVariableToPremise` to a premise, and `V → B` is accepted. Before,
-      inference always read such a left side as unknown (or read a value set
-      on `V` itself, which premise evaluation ignores), so `V → B` never
-      filled `B`. Now `V` takes its premise's value, exactly as premise
-      evaluation gives it, and a value set on `V` itself is ignored here too.
-      Evaluation results for arguments with such a premise can change; see
-      the last row of the table below.
+      another premise of the same argument now infers from that premise.**
+      This is a sub-conclusion used as an antecedent: `V` is bound to a
+      premise with `bindVariableToPremise`, and `V → B` is accepted. Before,
+      inference did not look at `V`'s premise, so `V` read as unknown unless
+      you set a value on `V` itself or another accepted step concluded it.
+      Now `V` always takes its premise's value, as premise evaluation already
+      did, and those other two are ignored. So results for such arguments can
+      change both ways: see the last two rows of the table below.
 
     Rejecting a step is unchanged: it strikes the whole premise, the conclusion
     premise and derivation premises are never struck, and struck premises stay
     out of the contradiction check.
 
-    Before and after, with every premise accepted as a whole premise. Each
-    result is `conclusionTrue` / `assertedByReader` / `reachedWithoutAssertion`
-    / `contestedVariableIds`:
+    Before and after, with every operator in each premise accepted, which is
+    what accepting a whole premise does. If you accept only root operators,
+    you will see fewer changes. Each result is `conclusionTrue` /
+    `assertedByReader` / `reachedWithoutAssertion` / `contestedVariableIds`:
 
-    | Input                                                                       | Before                               | After                                                                      |
-    | --------------------------------------------------------------------------- | ------------------------------------ | -------------------------------------------------------------------------- |
-    | conclusion `Q ∧ R` accepted, nothing set                                    | `true` / no / yes / none             | `null` / no / no / none                                                    |
-    | conclusion `B`, premise `A → B`, reader `A` true and `B` false              | `"contested"` / yes / yes / `A`, `B` | `false` / yes / yes / none, and an `assignmentContradicted` entry for `B`  |
-    | conclusion `B`, premise `A → B` **rejected**, reader `A` and `B` true       | `true` / yes / no / none             | unchanged                                                                  |
-    | conclusion `C`, premise `(A ∧ B) → C`, nothing set                          | `true` / no / yes / none             | `null` / no / no / none                                                    |
-    | conclusion `A`, premise `A → B`, reader `B` false                           | `false` / no / no / none             | `null` / no / no / none, and an `antecedentUnresolved` entry for `A`       |
-    | conclusion `B`, premise `(A ∧ C) → B`, reader `B` false                     | `"contested"` / yes / yes / `B`      | `false` / yes / no / none, and an `antecedentUnresolved` entry for `A ∧ C` |
-    | conclusion `B`, premises `C` and `V → B`, `V` bound to `C`, reader `C` true | `null` / no / no / none              | `true` / no / yes / none (`B` inferred from `V`)                           |
+    | Input                                                                       | Before                               | After                                                                       |
+    | --------------------------------------------------------------------------- | ------------------------------------ | --------------------------------------------------------------------------- |
+    | conclusion `Q ∧ R` accepted, nothing set                                    | `true` / no / yes / none             | `null` / no / no / none                                                     |
+    | conclusion `B`, premise `A → B`, reader `A` true and `B` false              | `"contested"` / yes / yes / `A`, `B` | `false` / yes / yes / none, and an `assignmentContradicted` entry for `B`   |
+    | conclusion `B`, premise `A → B` **rejected**, reader `A` and `B` true       | `true` / yes / no / none             | unchanged                                                                   |
+    | conclusion `C`, premise `(A ∧ B) → C`, nothing set                          | `true` / no / yes / none             | `null` / no / no / none                                                     |
+    | conclusion `A`, premise `A → B`, reader `B` false                           | `false` / no / no / none             | `null` / no / no / none, and an `unresolvedAcceptances` entry for `A`       |
+    | conclusion `B`, premise `(A ∧ C) → B`, reader `B` false                     | `"contested"` / yes / yes / `B`      | `false` / yes / no / none, and an `unresolvedAcceptances` entry for `A ∧ C` |
+    | conclusion `B`, premises `C` and `V → B`, `V` bound to `C`, reader `C` true | `null` / no / no / none              | `true` / no / yes / none (`B` inferred from `V`)                            |
+    | as above plus premise `A → V`, reader `A` true and `C` unknown              | `true` / no / yes / none             | `null` / no / no / none                                                     |
+
+    **If you store or show results:**
+    - If you recompute stored decisions when they are viewed, readers will see
+      a different verdict wherever one relied on an accepted `and`, `or`,
+      `xor` or `not`, on a false `B` making `A` false, or on an `iff` read
+      right to left.
+    - Results stored by earlier versions lack the new fields described below.
+    - A plain `false` for the whole argument can sit beside a contested
+      variable. Read `contestedVariableIds` to find out whether anything is
+      contested.
 
     **If you relied on an inference that no longer happens,** write it as a
     conditional:
@@ -69,25 +80,43 @@
 ## Added
 
 - **`acceptanceConflicts` on evaluation results.** Every successful result of
-  `evaluate` and `evaluateArgument` now carries `acceptanceConflicts`, a
-  sorted list of `TCoreAcceptanceConflict` entries: each conflict between the
-  reader's own values and a premise the reader accepted. It is always present
-  (an empty array when there is nothing to report), including with
-  `includeDiagnostics: false`. Three kinds:
+  `evaluate` and `evaluateArgument` carries this sorted list of
+  `TCoreAcceptanceConflict` entries. It is always present, empty when there is
+  nothing to report. Three kinds:
     - `assignmentContradicted`: an accepted conditional would infer a value
-      for its right side's variable that disagrees with the value the reader
-      set. The reader's value stands; the entry gives the variable, the
-      assigned value and the inferred value.
-    - `antecedentUnresolved`: the premise holds only if its left side takes a
-      value inference will not supply, because inference never runs backward
-      (`A → B` with `B` false and `A` unknown: `A` would need to be false). A
-      compound left side is one entry naming the whole left side.
-    - `acceptedPremiseFalse`: any other accepted premise the reader's values
-      make false, such as `(¬C) ∧ Q` accepted with `C` true.
+      for its right side's variable that disagrees with the value already set.
+      The set value stands. The entry gives the variable, both values, and
+      `fromVariableIds`, the left-side variables the step fired from.
+      `inferredValue` can be `"contested"`, when an `iff` has a contested left
+      side.
+    - `acceptedPremiseFalse`: any other accepted premise the values make
+      false, such as `(¬C) ∧ Q` accepted with `C` true.
+    - `acceptedPremiseInert`: an accepted conditional that infers nothing
+      because its right side breaks rule `D-8` (below).
+
+    **An `assignmentContradicted` entry can report a value the reader never
+    typed.** Axiom-bound values, and the values `evaluateWithDefaults` fills in,
+    count as set. Check `assignedBy` (`"reader"`, `"axiom"` or `"default"`)
+    before telling someone "you set this". If you merge
+    `deriveDefaultAssignment()` yourself and call `evaluate`, pass the new
+    option `defaultVariableIds`, or those values are reported as the reader's.
 
     Only premises that are not struck and whose root operator is accepted are
     looked at. Where you used a reader's value coming out `CONTESTED` to show a
     conflict with an accepted step, read this field instead.
+
+- **`unresolvedAcceptances` on evaluation results.** Accepted premises left
+  unknown because inference never runs right to left: with `A → B` accepted,
+  `B` false and `A` unknown, the premise holds only if `A` is false. These are
+  not conflicts. Each entry names the whole left side, the value it needs
+  (`neededValue`) and every variable in it (`variableIds`), which does not mean
+  that each variable needs a value. Always present. A premise appears at most
+  once across this list and `acceptanceConflicts`.
+
+- **`evaluationRulesVersion` on evaluation results, and the constant
+  `EVALUATION_RULES_VERSION`.** An integer raised whenever the same argument
+  and input can evaluate to a different result. Put the constant in the key of
+  any cache of evaluation results.
 
 - **Grammar rule `D-8`: the right side of a conditional is a variable or a
   negated variable.** `validate("derivable")` and `validate("presentable")`

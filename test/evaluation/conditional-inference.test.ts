@@ -10,7 +10,10 @@ import type {
     TArgumentEvaluationContext,
     TEvaluablePremise,
 } from "../../src/lib/core/evaluation/argument-evaluation.js"
-import { canonicalizeOperatorAssignments } from "../../src/lib/index.js"
+import {
+    canonicalizeOperatorAssignments,
+    EVALUATION_RULES_VERSION,
+} from "../../src/lib/index.js"
 import type { ArgumentEngine } from "../../src/lib/index.js"
 import { isClaimBound } from "../../src/lib/schemata/index.js"
 import {
@@ -236,7 +239,19 @@ describe("the case table", () => {
             reachedWithoutAssertion: false,
             contested: [],
         })
-        expect(result.acceptanceConflicts).toEqual([])
+        expect(result.acceptanceConflicts).toEqual([
+            {
+                kind: "acceptedPremiseInert",
+                premiseId: built.premiseIds[0],
+                expressionId: childOf(
+                    built,
+                    built.premiseIds[0],
+                    built.rootIds[0],
+                    1
+                ),
+            },
+        ])
+        expect(result.unresolvedAcceptances).toEqual([])
         expect(d8Violations(built)).toEqual([
             expect.objectContaining({
                 premiseId: built.premiseIds[0],
@@ -263,7 +278,19 @@ describe("the case table", () => {
             contested: [],
         })
         expect(valueOf(built, result, "B")).toBeNull()
-        expect(result.acceptanceConflicts).toEqual([])
+        expect(result.acceptanceConflicts).toEqual([
+            {
+                kind: "acceptedPremiseInert",
+                premiseId: built.premiseIds[0],
+                expressionId: childOf(
+                    built,
+                    built.premiseIds[0],
+                    built.rootIds[0],
+                    1
+                ),
+            },
+        ])
+        expect(result.unresolvedAcceptances).toEqual([])
         expect(d8Violations(built)).toHaveLength(1)
     })
 
@@ -325,6 +352,8 @@ describe("the case table", () => {
                 variableId: built.variableId("B"),
                 assignedValue: false,
                 inferredValue: true,
+                assignedBy: "reader",
+                fromVariableIds: [built.variableId("A")],
             },
         ])
         expect(d8Violations(built)).toEqual([])
@@ -475,6 +504,8 @@ describe("the case table", () => {
                 variableId: built.variableId("R"),
                 assignedValue: false,
                 inferredValue: true,
+                assignedBy: "reader",
+                fromVariableIds: [built.variableId("Q")],
             },
         ])
         expect(d8Violations(built)).toEqual([])
@@ -546,16 +577,16 @@ describe("the case table", () => {
             reachedWithoutAssertion: false,
             contested: [],
         })
-        expect(result.acceptanceConflicts).toEqual([
+        expect(result.acceptanceConflicts).toEqual([])
+        expect(result.unresolvedAcceptances).toEqual([
             {
-                kind: "antecedentUnresolved",
                 premiseId: built.premiseIds[0],
                 expressionId: childOf(
                     built,
                     built.premiseIds[0],
                     built.rootIds[0]
                 ),
-                variableId: built.variableId("A"),
+                variableIds: [built.variableId("A")],
                 neededValue: true,
             },
         ])
@@ -574,16 +605,16 @@ describe("the case table", () => {
             reachedWithoutAssertion: false,
             contested: [],
         })
-        expect(result.acceptanceConflicts).toEqual([
+        expect(result.acceptanceConflicts).toEqual([])
+        expect(result.unresolvedAcceptances).toEqual([
             {
-                kind: "antecedentUnresolved",
                 premiseId: built.premiseIds[0],
                 expressionId: childOf(
                     built,
                     built.premiseIds[0],
                     built.rootIds[0]
                 ),
-                variableId: built.variableId("A"),
+                variableIds: [built.variableId("A")],
                 neededValue: false,
             },
         ])
@@ -602,15 +633,16 @@ describe("the case table", () => {
             reachedWithoutAssertion: false,
             contested: [],
         })
-        expect(result.acceptanceConflicts).toStrictEqual([
+        expect(result.acceptanceConflicts).toEqual([])
+        expect(result.unresolvedAcceptances).toEqual([
             {
-                kind: "antecedentUnresolved",
                 premiseId: built.premiseIds[0],
                 expressionId: childOf(
                     built,
                     built.premiseIds[0],
                     built.rootIds[0]
                 ),
+                variableIds: [built.variableId("A"), built.variableId("C")],
                 neededValue: false,
             },
         ])
@@ -862,6 +894,8 @@ describe("conflicts between the reader and an accepted premise", () => {
                 variableId: built.variableId("B"),
                 assignedValue: true,
                 inferredValue: false,
+                assignedBy: "reader",
+                fromVariableIds: [built.variableId("A")],
             },
         ])
     })
@@ -880,6 +914,8 @@ describe("conflicts between the reader and an accepted premise", () => {
                 variableId: built.variableId("B"),
                 assignedValue: true,
                 inferredValue: false,
+                assignedBy: "reader",
+                fromVariableIds: [built.variableId("A")],
             },
         ])
         expect(valueOf(built, result, "B")).toBe(true)
@@ -963,7 +999,8 @@ describe("conflicts between the reader and an accepted premise", () => {
             const premiseIds = (result.acceptanceConflicts ?? []).map(
                 (conflict) => conflict.premiseId
             )
-            expect(premiseIds).toHaveLength(3)
+            expect(premiseIds).toHaveLength(2)
+            expect(result.unresolvedAcceptances).toHaveLength(1)
             expect(premiseIds).toEqual([...premiseIds].sort())
         }
     })
@@ -988,6 +1025,8 @@ describe("conflicts between the reader and an accepted premise", () => {
                 variableId: built.variableId("B"),
                 assignedValue: false,
                 inferredValue: true,
+                assignedBy: "reader",
+                fromVariableIds: [built.variableId("A")],
             },
         ])
     })
@@ -1077,6 +1116,8 @@ describe("an antecedent bound to a premise", () => {
                 variableId: built.variableId("B"),
                 assignedValue: false,
                 inferredValue: true,
+                assignedBy: "reader",
+                fromVariableIds: [built.variableId("V")],
             },
         ])
     })
@@ -1085,9 +1126,9 @@ describe("an antecedent bound to a premise", () => {
         const built = build()
         const result = evaluate(built, { B: false })
         expect(result.supportingPremises?.[0].rootValue).toBeNull()
-        expect(result.acceptanceConflicts).toEqual([
+        expect(result.acceptanceConflicts).toEqual([])
+        expect(result.unresolvedAcceptances).toEqual([
             {
-                kind: "antecedentUnresolved",
                 premiseId: built.premiseIds[1],
                 expressionId: childOf(
                     built,
@@ -1095,10 +1136,185 @@ describe("an antecedent bound to a premise", () => {
                     built.rootIds[1],
                     0
                 ),
-                variableId: built.variableId("V"),
+                variableIds: [built.variableId("V")],
                 neededValue: false,
             },
         ])
+    })
+})
+
+describe("accepted premises that cannot be used to infer", () => {
+    const inertKinds = (built: TBuiltArgument, reader: TReader) => {
+        const result = evaluate(built, reader)
+        expect(result.ok).toBe(true)
+        expect(result.unresolvedAcceptances).toEqual([])
+        return result.acceptanceConflicts?.map((conflict) => conflict.kind)
+    }
+
+    it("are inert when true or unknown, and false when the reader makes them false", () => {
+        const build = (root: typeof implies) =>
+            buildArgument({
+                conclusion: v("Z"),
+                premises: [root(v("A"), and(v("B"), v("C")))],
+            })
+        expect(inertKinds(build(implies), { A: false })).toEqual([
+            "acceptedPremiseInert",
+        ])
+        // An unknown left side the premise needs false is not listed as
+        // unresolved when the right side cannot be inferred into.
+        expect(inertKinds(build(implies), { B: false })).toEqual([
+            "acceptedPremiseInert",
+        ])
+        expect(inertKinds(build(iff), { B: true, C: true })).toEqual([
+            "acceptedPremiseInert",
+        ])
+        expect(inertKinds(build(implies), { A: true, B: false })).toEqual([
+            "acceptedPremiseFalse",
+        ])
+    })
+
+    it("include an accepted conclusion premise", () => {
+        const built = buildArgument({
+            conclusion: implies(v("A"), or(v("B"), v("C"))),
+        })
+        expect(inertKinds(built, {})).toEqual(["acceptedPremiseInert"])
+    })
+
+    it("leave out a premise that only restricts values", () => {
+        for (const root of [and, or, xor]) {
+            const built = buildArgument({
+                conclusion: v("Z"),
+                premises: [root(v("A"), v("B"))],
+            })
+            expect(inertKinds(built, {})).toEqual([])
+        }
+    })
+})
+
+describe("an unresolved left side", () => {
+    it("names each of its variables once, in reading order", () => {
+        const built = buildArgument({
+            conclusion: v("B"),
+            premises: [implies(and(v("C"), or(v("A"), not(v("C")))), v("B"))],
+        })
+        const result = evaluate(built, { A: true, B: false })
+        expect(result.unresolvedAcceptances?.[0].variableIds).toEqual([
+            built.variableId("C"),
+            built.variableId("A"),
+        ])
+    })
+
+    it("is listed in premise order", () => {
+        for (let run = 0; run < 20; run++) {
+            const built = buildArgument({
+                conclusion: v("Z"),
+                premises: ["A", "B", "C"].map((name) =>
+                    implies(v(name), v(`${name}2`))
+                ),
+            })
+            const result = evaluate(built, { A2: false, B2: false, C2: false })
+            const ids = result.unresolvedAcceptances?.map((e) => e.premiseId)
+            expect(ids).toEqual([...built.premiseIds].sort())
+        }
+    })
+})
+
+describe("who set the value an inference disagrees with", () => {
+    /** `A → ¬S`, with `S` true from some source. */
+    const build = (type: "normal" | "citation" | "axiomatic") =>
+        buildArgument({
+            conclusion: v("S"),
+            premises: [implies(v("A"), not(v("S")))],
+            claimTypes: { S: type },
+        })
+    const assignedBy = (result: TCoreArgumentEvaluationResult) =>
+        result.acceptanceConflicts?.map((conflict) =>
+            conflict.kind === "assignmentContradicted"
+                ? conflict.assignedBy
+                : conflict.kind
+        )
+
+    it("is the reader for a value the reader gave", () => {
+        const built = build("citation")
+        expect(assignedBy(evaluate(built, { A: true, S: true }))).toEqual([
+            "reader",
+        ])
+    })
+
+    it("is the axiom for an axiom-bound variable", () => {
+        const built = build("axiomatic")
+        expect(assignedBy(evaluate(built, { A: true }))).toEqual(["axiom"])
+    })
+
+    it("is the default until the reader gives the value themselves", () => {
+        const built = build("citation")
+        const withDefaults = (reader: TReader) =>
+            built.engine.evaluateWithDefaults(
+                Object.fromEntries(
+                    Object.entries(reader).map(([name, value]) => [
+                        built.variableId(name),
+                        value,
+                    ])
+                ),
+                undefined,
+                acceptEverything(built)
+            )
+        const untouched = withDefaults({ A: true })
+        const confirmed = withDefaults({ A: true, S: true })
+        expect(assignedBy(untouched)).toEqual(["default"])
+        expect(assignedBy(confirmed)).toEqual(["reader"])
+        // Naming the source never changes what attribution credits.
+        expect(untouched.conclusionAttribution).toEqual(
+            confirmed.conclusionAttribution
+        )
+        expect(untouched.claimAttribution).toEqual(confirmed.claimAttribution)
+    })
+})
+
+describe("the evaluation rules version", () => {
+    it("is on every successful result, whatever is switched off", () => {
+        const built = buildArgument({ conclusion: v("Q") })
+        expect(Number.isInteger(EVALUATION_RULES_VERSION)).toBe(true)
+        const result = evaluate(
+            built,
+            {},
+            {},
+            {
+                includeDiagnostics: false,
+                includeExpressionValues: false,
+            }
+        )
+        expect(result.evaluationRulesVersion).toBe(EVALUATION_RULES_VERSION)
+        expect(result.unresolvedAcceptances).toEqual([])
+    })
+})
+
+describe("a right side bound to a premise", () => {
+    const build = () =>
+        buildArgument({
+            conclusion: v("B"),
+            premises: [
+                v("C"),
+                implies(v("A"), v("V")),
+                implies(v("V"), v("B")),
+            ],
+            premiseBoundVariables: [{ name: "V", premise: 0 }],
+        })
+
+    it("does not carry an inference past its premise's own value", () => {
+        const built = build()
+        const result = evaluate(built, { A: true })
+        expect(valueOf(built, result, "B")).toBeNull()
+    })
+
+    it("lists no conflict with a value set on the variable itself, which evaluation ignores", () => {
+        const built = build()
+        const result = evaluate(built, { A: true, C: true, V: false })
+        expect(result.supportingPremises?.map((p) => p.rootValue)).toEqual([
+            true,
+            true,
+        ])
+        expect(result.acceptanceConflicts).toEqual([])
     })
 })
 
@@ -1152,7 +1368,10 @@ describe("the closure gives one answer whatever the order", () => {
                     },
                 ])
         )
-        const conflicts = (result.acceptanceConflicts ?? [])
+        const conflicts = [
+            ...(result.acceptanceConflicts ?? []),
+            ...(result.unresolvedAcceptances ?? []),
+        ]
             .map((conflict) =>
                 JSON.stringify({
                     ...conflict,
@@ -1164,6 +1383,20 @@ describe("the closure gives one answer whatever the order", () => {
                     ...("variableId" in conflict &&
                     conflict.variableId !== undefined
                         ? { variableId: nameOf(built, conflict.variableId) }
+                        : {}),
+                    ...("variableIds" in conflict
+                        ? {
+                              variableIds: conflict.variableIds.map((id) =>
+                                  nameOf(built, id)
+                              ),
+                          }
+                        : {}),
+                    ...("fromVariableIds" in conflict
+                        ? {
+                              fromVariableIds: conflict.fromVariableIds.map(
+                                  (id) => nameOf(built, id)
+                              ),
+                          }
                         : {}),
                 })
             )

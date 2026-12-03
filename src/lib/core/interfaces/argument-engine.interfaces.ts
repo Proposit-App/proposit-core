@@ -899,7 +899,8 @@ export interface TArgumentEvaluation {
      * still enforces the rule.
      *
      * @param overrides - Variable assignments to layer over the defaults.
-     * @param options - Optional evaluation options, forwarded to `evaluate`.
+     * @param options - Optional evaluation options, forwarded to `evaluate`
+     *   with each default no override replaced added to `defaultVariableIds`.
      * @param operatorAssignments - Operator decisions, forwarded to
      *   `evaluate` unchanged; none are made without it. To evaluate with values
      *   carried from a response, pass the `variables` and

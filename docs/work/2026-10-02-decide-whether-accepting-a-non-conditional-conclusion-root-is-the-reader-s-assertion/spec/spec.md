@@ -20,7 +20,7 @@ The decisions this spec follows are the maintainer's, all of 2026-12-02. They ar
 - **I. All of this stays in one item.**
 - **J. The version is decided later.** The release notes say that stored result fields change.
 
-The maintainer confirmed this spec's four proposals on 2026-12-02, after seeing the case table below: keep the third conflict kind `acceptedPremiseFalse`; put `D-8` at the Derivable tier; have `D-8` cover the conclusion premise too; and report a compound antecedent as one `antecedentUnresolved` entry naming the whole left side.
+The maintainer confirmed this spec's four proposals on 2026-12-02, after seeing the case table below: keep the third conflict kind `acceptedPremiseFalse`; put `D-8` at the Derivable tier; have `D-8` cover the conclusion premise too; and report a compound antecedent as one `antecedentUnresolved` entry naming the whole left side. (Decision K later moved that entry to `unresolvedAcceptances`.)
 
 On 2026-12-03, after the first consumer's review, the maintainer decided three more things. They replace the earlier layout, which put three kinds in one list:
 
@@ -127,7 +127,7 @@ Premise evaluation (`src/lib/core/premise/evaluation.ts`) and the satisfiability
 ### Propagation
 
 - **Rules.** The loop (lines 263-425) acts only on an accepted `implies` or `iff`. The `not`, `and`, `or` and `xor` cases are deleted (lines 282-370), with the `xor` comment. The backward half of `implies` (lines 386-395) and the right-to-left direction of `iff` are deleted.
-- **The forward step.** Read the left operand's value with `resolveValue`, as today; a compound left operand is evaluated, never written. (Corrected at implement round 2: `resolveValue` read every variable from the assignment, while premise evaluation reads a variable bound to a premise of the same argument through that premise. The closure now reads such a variable the same way, so a step fires from a premise-bound antecedent once its premise holds, and a value set on the bound variable itself is ignored, as premise evaluation ignores it. Each connective is monotone in the knowledge order, so this keeps the run order-independent.) Then:
+- **The forward step.** Read the left operand's value with `resolveValue`, as today; a compound left operand is evaluated, never written. (Corrected at implement round 2: `resolveValue` read every variable from the assignment, while premise evaluation reads a variable bound to a premise of the same argument through that premise. The closure now reads such a variable the same way, so a step fires from a premise-bound antecedent once its premise holds, and a value set on the bound variable itself is ignored, as premise evaluation ignores it. One inference is lost by this: with `A → V` and `V → B` accepted and `A` true, `B` used to be reached through the value written into `V`, and now is not, because `V` keeps its premise's value. Each connective is monotone in the knowledge order, so this keeps the run order-independent.) Then:
     - `implies`: if the left value has a true component, write `true` into the consequent;
     - `iff`: if the left value is not unknown, write the left value into the consequent.
 

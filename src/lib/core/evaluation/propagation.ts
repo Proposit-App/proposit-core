@@ -1,7 +1,4 @@
-import {
-    isPremiseBound,
-    type TCorePropositionalExpression,
-} from "../../schemata/index.js"
+import type { TCorePropositionalExpression } from "../../schemata/index.js"
 import {
     CONTESTED,
     type TCoreDerivationStep,
@@ -24,6 +21,7 @@ import {
     joinKnowledge,
 } from "./belnap.js"
 import { resolveConsequentTarget } from "./consequent.js"
+import { getInternallyBoundPremiseId } from "./premise-resolver.js"
 
 /**
  * Run inference to a fixed point over the conditionals the reader accepted,
@@ -139,16 +137,12 @@ export function closeUnderAcceptedOperators(
      * closure learns more.
      */
     const readVariable = (variableId: string): TCoreQuadrivalentValue => {
-        const variable = ctx.getVariable(variableId)
-        if (
-            variable === undefined ||
-            !isPremiseBound(variable) ||
-            variable.boundArgumentId !== ctx.argumentId
-        ) {
+        const boundPremiseId = getInternallyBoundPremiseId(ctx, variableId)
+        if (boundPremiseId === undefined) {
             return vars[variableId] ?? null
         }
         const boundRoot = ctx
-            .getPremise(variable.boundPremiseId)
+            .getPremise(boundPremiseId)
             ?.getExpressions()
             .find((expr) => expr.parentId === null)
         if (

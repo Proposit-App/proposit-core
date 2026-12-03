@@ -26,9 +26,10 @@
   closure's current values, as `createPremiseBoundResolver` does for premise
   evaluation; a value seeded on the bound variable itself is no longer read.
   Inference therefore fires from a premise-bound antecedent (a sub-conclusion
-  used as an antecedent), which before always read as unknown, so results for
-  arguments with such a premise change; and
-  `fromVariableIds` lists such a variable when its premise has a value. An
+  used as an antecedent) once its premise holds. Before, the closure read only
+  a value seeded on the variable or written into it by another accepted step,
+  so `A → V`, `V → B` used to reach `B` from `A` and no longer does. Results
+  for arguments with such a premise change. `fromVariableIds` lists such a variable when its premise has a value. An
   excluded premise is still read when a variable is bound to it (premise
   evaluation reads it too); only the accepted steps come from premises not
   excluded. A binding cycle reads as unknown.
@@ -51,16 +52,22 @@
 
 ## Added
 
-- `TCoreAcceptanceConflict` and `TCoreArgumentEvaluationResult.acceptanceConflicts`
-  (`src/lib/types/evaluation.ts`), computed by `collectAcceptanceConflicts` in
+- `TCoreArgumentEvaluationResult.acceptanceConflicts`
+  (`TCoreAcceptanceConflict`) and `.unresolvedAcceptances`
+  (`TCoreUnresolvedAcceptance`), both computed by `collectAcceptanceReports` in
   `argument-evaluation.ts` after the closure and premise evaluations, over
   every premise that is not struck and whose root (formula nodes looked
-  through) is accepted. Values are read with `evaluateSubtree` through the
-  premise-bound resolver premise evaluation uses (a new optional
-  `readVariable` argument of `evaluateSubtree`), matching both the closure
-  and each premise's `rootValue`; the premise value for
-  `acceptedPremiseFalse` is the premise evaluation's `rootValue`. Computed
-  under suppression too; sorted by premise, kind, expression.
+  through) is accepted. At most one entry per premise across the two. Values
+  are read with `evaluateSubtree` through the premise-bound resolver premise
+  evaluation uses (a new optional `readVariable` argument). Computed under
+  suppression too.
+- `EVALUATION_RULES_VERSION` (1) and `evaluationRulesVersion` on every `ok`
+  result.
+- `TCoreArgumentEvaluationOptions.defaultVariableIds`, filled by
+  `evaluateWithDefaults` and read only for `assignedBy` (`TCoreAssignedBy`) on
+  `assignmentContradicted`.
+- `getInternallyBoundPremiseId` (internal, `premise-resolver.ts`): the one test
+  for a variable bound to a premise of the same argument.
 - Grammar rule `D-8` (`validateD8` in
   `src/lib/grammar/validators/derivable.ts`, added to `validateDerivable`;
   `"D-8"` added to `GrammarRuleCodeSchema`). Skips derivation premises.

@@ -99,12 +99,12 @@ describe("operator constraint propagation", () => {
         // Inference runs forward only: a false consequent says nothing about
         // the antecedent. The premise needs A false to hold, and says so.
         expect(result.assignment!.variables.vA).toBeNull()
-        expect(result.acceptanceConflicts).toEqual([
+        expect(result.acceptanceConflicts).toEqual([])
+        expect(result.unresolvedAcceptances).toEqual([
             {
-                kind: "antecedentUnresolved",
                 premiseId: "p1",
                 expressionId: "e-a",
-                variableId: "vA",
+                variableIds: ["vA"],
                 neededValue: false,
             },
         ])
@@ -389,6 +389,8 @@ describe("operator constraint propagation", () => {
                 variableId: "vB",
                 assignedValue: false,
                 inferredValue: true,
+                assignedBy: "reader",
+                fromVariableIds: ["vA"],
             },
         ])
     })

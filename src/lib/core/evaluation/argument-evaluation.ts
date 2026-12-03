@@ -6,7 +6,9 @@ import {
 } from "../../schemata/index.js"
 import {
     CONTESTED,
+    EVALUATION_RULES_VERSION,
     type TCoreAcceptanceConflict,
+    type TCoreAssignedBy,
     type TCoreArgumentEvaluationOptions,
     type TCoreArgumentEvaluationResult,
     type TCoreCounterexample,
@@ -14,6 +16,8 @@ import {
     type TCoreQuadrivalentValue,
     type TCoreResolvedAssignment,
     type TCoreResolvedVariableValues,
+    type TCoreTrivalentValue,
+    type TCoreUnresolvedAcceptance,
     type TCoreValueAttribution,
     type TCoreValidityCheckOptions,
     type TCoreValidityCheckResult,
@@ -32,7 +36,10 @@ import {
     joinKnowledge,
 } from "./belnap.js"
 import { resolveConsequentTarget, resolveInferenceRoot } from "./consequent.js"
-import { createPremiseBoundResolver } from "./premise-resolver.js"
+import {
+    createPremiseBoundResolver,
+    getInternallyBoundPremiseId,
+} from "./premise-resolver.js"
 import {
     closeUnderAcceptedOperators,
     propagateOperatorConstraints,
@@ -201,29 +208,52 @@ export function evaluateSubtree(
     }
 }
 
+/** The variables named in an expression subtree, once each, in reading order. */
+function listSubtreeVariableIds(
+    expression: TCorePropositionalExpression,
+    getChildren: (parentId: string) => readonly TCorePropositionalExpression[]
+): string[] {
+    if (expression.type === "variable") return [expression.variableId]
+    return [
+        ...new Set(
+            getChildren(expression.id).flatMap((child) =>
+                listSubtreeVariableIds(child, getChildren)
+            )
+        ),
+    ]
+}
+
 /**
- * Every conflict between the reader's values and a premise whose root the
- * reader accepted, for `TCoreArgumentEvaluationResult.acceptanceConflicts`.
+ * What the result reports about the premises whose root the reader accepted:
+ * `acceptanceConflicts` and `unresolvedAcceptances`. A premise appears at most
+ * once across the two.
  *
- * Every value is read through `readVariable`, the resolver premise
- * evaluation uses over the assignment after inference, so an internally
- * premise-bound variable takes its premise's value here exactly as it does in
- * each premise's `rootValue` and in the closure. That keeps "would this step
- * fire" answered as the closure answered it, and every entry consistent with
- * the premise's value. `readerVariables` is the reader's own assignment: the
- * variables inference never writes into.
+ * Every value is read through `readVariable`, the resolver premise evaluation
+ * uses over the assignment after inference, so an internally premise-bound
+ * variable takes its premise's value here exactly as it does in each
+ * premise's `rootValue` and in the closure.
  */
-function collectAcceptanceConflicts(
+function collectAcceptanceReports(
     premises: readonly TEvaluablePremise[],
     input: {
         readVariable: (variableId: string) => TCoreQuadrivalentValue
-        readerVariables: TCoreExpressionAssignment["variables"]
+        /**
+         * The value assigned to a variable before inference, or `null` when
+         * there is none that evaluation reads.
+         */
+        assignedValueOf: (variableId: string) => TCoreTrivalentValue
+        assignedByOf: (variableId: string) => TCoreAssignedBy
         operatorAssignments: TCoreExpressionAssignment["operatorAssignments"]
         struckIds: ReadonlySet<string>
         rootValues: ReadonlyMap<string, TCoreQuadrivalentValue>
     }
-): TCoreAcceptanceConflict[] {
-    const conflicts: TCoreAcceptanceConflict[] = []
+): {
+    acceptanceConflicts: TCoreAcceptanceConflict[]
+    unresolvedAcceptances: TCoreUnresolvedAcceptance[]
+} {
+    const acceptanceConflicts: TCoreAcceptanceConflict[] = []
+    const unresolvedAcceptances: TCoreUnresolvedAcceptance[] = []
+
     for (const premise of premises) {
         const premiseId = premise.getId()
         if (input.struckIds.has(premiseId)) continue
@@ -234,108 +264,116 @@ function collectAcceptanceConflicts(
         if (root?.type !== "operator") continue
         if (input.operatorAssignments[root.id] !== "accepted") continue
 
-        const expressionById = new Map(
-            expressions.map((expression) => [expression.id, expression])
-        )
-        const valueOf = (expressionId: string): TCoreQuadrivalentValue =>
-            evaluateSubtree(
-                expressionId,
-                (id) => expressionById.get(id),
-                getChildren,
-                {},
-                input.readVariable
-            )
-
+        const premiseIsFalse = input.rootValues.get(premiseId) === false
         const operands = getChildren(root.id)
         if (
             (root.operator === "implies" || root.operator === "iff") &&
             operands.length >= 2
         ) {
             const [antecedent, consequent] = operands
-            const antecedentValue = valueOf(antecedent.id)
-
-            // The step fires into a variable the reader assigned, and would
-            // write a value that disagrees with the reader's.
             const target = resolveConsequentTarget(consequent, getChildren)
-            const inferred: TCoreQuadrivalentValue =
-                root.operator === "implies"
-                    ? hasTrueComponent(antecedentValue)
-                        ? true
-                        : null
-                    : antecedentValue
-            const assigned =
-                target === undefined
-                    ? null
-                    : (input.readerVariables[target.variableId] ?? null)
-            if (
-                target !== undefined &&
-                inferred !== null &&
-                assigned !== null
-            ) {
+
+            if (target === undefined) {
+                // Nothing can be inferred into this right side. A derivation
+                // premise's shape is `D-1`'s to report.
+                if (
+                    !premiseIsFalse &&
+                    premise.getPremiseType?.() !== "derivation"
+                ) {
+                    acceptanceConflicts.push({
+                        kind: "acceptedPremiseInert",
+                        premiseId,
+                        expressionId: consequent.id,
+                    })
+                }
+            } else {
+                const expressionById = new Map(
+                    expressions.map((expression) => [expression.id, expression])
+                )
+                const valueOf = (expressionId: string) =>
+                    evaluateSubtree(
+                        expressionId,
+                        (id) => expressionById.get(id),
+                        getChildren,
+                        {},
+                        input.readVariable
+                    )
+                const antecedentValue = valueOf(antecedent.id)
+                const antecedentVariableIds = listSubtreeVariableIds(
+                    antecedent,
+                    getChildren
+                )
+
+                // The step fires into a variable that already had a value,
+                // and would write one that disagrees with it.
+                const inferred: TCoreQuadrivalentValue =
+                    root.operator === "implies"
+                        ? hasTrueComponent(antecedentValue)
+                            ? true
+                            : null
+                        : antecedentValue
                 const written = target.negated ? belnapNot(inferred) : inferred
-                const disagrees =
-                    assigned === true
-                        ? hasFalseComponent(written)
-                        : hasTrueComponent(written)
-                if (disagrees) {
-                    conflicts.push({
+                const assigned = input.assignedValueOf(target.variableId)
+                if (
+                    (assigned === true && hasFalseComponent(written)) ||
+                    (assigned === false && hasTrueComponent(written))
+                ) {
+                    acceptanceConflicts.push({
                         kind: "assignmentContradicted",
                         premiseId,
                         expressionId: root.id,
                         variableId: target.variableId,
                         assignedValue: assigned,
+                        assignedBy: input.assignedByOf(target.variableId),
                         inferredValue: written,
+                        fromVariableIds: antecedentVariableIds.filter(
+                            (id) => input.readVariable(id) !== null
+                        ),
+                    })
+                    continue
+                }
+
+                // The premise needs its left side to take a value inference
+                // will not run backward to supply.
+                const consequentValue = valueOf(consequent.id)
+                if (
+                    antecedentValue === null &&
+                    (consequentValue === false ||
+                        (root.operator === "iff" && consequentValue === true))
+                ) {
+                    unresolvedAcceptances.push({
+                        premiseId,
+                        expressionId: antecedent.id,
+                        variableIds: antecedentVariableIds,
+                        neededValue: consequentValue,
                     })
                     continue
                 }
             }
-
-            // The premise needs its antecedent to take a value inference will
-            // not run backward to supply.
-            const consequentValue = valueOf(consequent.id)
-            const neededValue =
-                antecedentValue !== null
-                    ? null
-                    : root.operator === "implies"
-                      ? consequentValue === false
-                          ? false
-                          : null
-                      : typeof consequentValue === "boolean"
-                        ? consequentValue
-                        : null
-            if (neededValue !== null) {
-                const antecedentTarget = resolveConsequentTarget(
-                    antecedent,
-                    getChildren
-                )
-                conflicts.push({
-                    kind: "antecedentUnresolved",
-                    premiseId,
-                    expressionId: antecedent.id,
-                    ...(antecedentTarget !== undefined &&
-                    !antecedentTarget.negated
-                        ? { variableId: antecedentTarget.variableId }
-                        : {}),
-                    neededValue,
-                })
-                continue
-            }
         }
 
-        if (input.rootValues.get(premiseId) === false) {
-            conflicts.push({
+        if (premiseIsFalse) {
+            acceptanceConflicts.push({
                 kind: "acceptedPremiseFalse",
                 premiseId,
                 expressionId: root.id,
             })
         }
     }
-    return conflicts.sort(
-        (a, b) =>
-            a.premiseId.localeCompare(b.premiseId) ||
-            a.kind.localeCompare(b.kind) ||
-            a.expressionId.localeCompare(b.expressionId)
-    )
+
+    return {
+        acceptanceConflicts: acceptanceConflicts.sort(
+            (a, b) =>
+                a.premiseId.localeCompare(b.premiseId) ||
+                a.kind.localeCompare(b.kind) ||
+                a.expressionId.localeCompare(b.expressionId)
+        ),
+        unresolvedAcceptances: unresolvedAcceptances.sort(
+            (a, b) =>
+                a.premiseId.localeCompare(b.premiseId) ||
+                a.expressionId.localeCompare(b.expressionId)
+        ),
+    }
 }
 
 /**
@@ -623,11 +661,19 @@ export function evaluateArgument(
             .map(([claimId]) => claimId)
             .sort()
 
-        const acceptanceConflicts = collectAcceptanceConflicts(
-            allRelevantPremises,
-            {
+        const { acceptanceConflicts, unresolvedAcceptances } =
+            collectAcceptanceReports(allRelevantPremises, {
                 readVariable: resolver,
-                readerVariables: assignment.variables,
+                assignedValueOf: (variableId) =>
+                    getInternallyBoundPremiseId(ctx, variableId) === undefined
+                        ? (assignment.variables[variableId] ?? null)
+                        : null,
+                assignedByOf: (variableId) =>
+                    options?.forcedTrueVariableIds?.has(variableId) === true
+                        ? "axiom"
+                        : options?.defaultVariableIds?.has(variableId) === true
+                          ? "default"
+                          : "reader",
                 operatorAssignments: assignment.operatorAssignments,
                 struckIds,
                 rootValues: new Map(
@@ -640,8 +686,7 @@ export function evaluateArgument(
                         result.rootValue ?? null,
                     ])
                 ),
-            }
-        )
+            })
 
         const includeExpressionValues = options?.includeExpressionValues ?? true
         const includeDiagnostics = options?.includeDiagnostics ?? true
@@ -802,6 +847,8 @@ export function evaluateArgument(
             contestedVariableIds,
             contestedClaimIds,
             acceptanceConflicts,
+            unresolvedAcceptances,
+            evaluationRulesVersion: EVALUATION_RULES_VERSION,
             conclusionAttribution,
             claimAttribution,
             premiseSetSatisfiable,

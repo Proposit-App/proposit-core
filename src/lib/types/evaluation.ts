@@ -12,6 +12,15 @@ export type { TCoreArgumentRoleState }
  */
 export const CONTESTED = "contested"
 
+/**
+ * The version of the rules evaluation follows, carried on every successful
+ * result as `evaluationRulesVersion`. It is raised whenever the same argument
+ * and input can evaluate to a different result, so a consumer that stores
+ * results can put it in the key it stores them under. A result without the
+ * field was produced before the rules were versioned.
+ */
+export const EVALUATION_RULES_VERSION = 1
+
 /** The type of {@link CONTESTED}. */
 export type TCoreContestedValue = typeof CONTESTED
 
@@ -207,6 +216,15 @@ export interface TCoreArgumentEvaluationOptions {
      */
     satisfiabilityForcedTrueVariableIds?: ReadonlySet<string>
     /**
+     * Variable IDs whose assigned value is a default nobody confirmed. Read
+     * only to fill `assignedBy` on an `assignmentContradicted` entry; it
+     * changes no value and nothing attribution credits to the reader.
+     * `ArgumentEngine.evaluateWithDefaults` supplies it. A caller that merges
+     * `deriveDefaultAssignment()` itself passes its own, or those values are
+     * reported as the reader's.
+     */
+    defaultVariableIds?: ReadonlySet<string>
+    /**
      * Premise-set satisfiability computed by the caller. Supplying it skips
      * the search — `checkArgumentValidity` computes it once and threads it
      * through its truth-table rows, where the surviving set never varies.
@@ -341,10 +359,27 @@ export interface TCoreArgumentEvaluationResult {
      * included. A premise whose root is undecided is left out even when a
      * nested operator in it is accepted. Values are read after inference has
      * run, and the list is computed whether or not inference was suppressed
-     * by an unsatisfiable premise set. At most one entry is reported per
-     * premise. Sorted by `premiseId`, then `kind`, then `expressionId`.
+     * by an unsatisfiable premise set. A premise appears at most once across
+     * this list and `unresolvedAcceptances`. Sorted by `premiseId`, then
+     * `kind`, then `expressionId`.
+     *
+     * It also lists an accepted conditional that can infer nothing
+     * (`acceptedPremiseInert`).
      */
     acceptanceConflicts?: TCoreAcceptanceConflict[]
+    /**
+     * Accepted premises left unknown because inference never runs from right
+     * to left: each holds only if its left side takes a value nobody gave it.
+     * Not a conflict. Covers the same premises as `acceptanceConflicts`, and
+     * like it is always present when `ok` and never gated. Sorted by
+     * `premiseId`, then `expressionId`.
+     */
+    unresolvedAcceptances?: TCoreUnresolvedAcceptance[]
+    /**
+     * The {@link EVALUATION_RULES_VERSION} that produced this result. Always
+     * present when `ok`.
+     */
+    evaluationRulesVersion?: number
     /**
      * Where the conclusion's truth came from. `assertedByReader` records that
      * the reader supplied a value for at least one claim the conclusion
@@ -389,6 +424,31 @@ export interface TCoreArgumentEvaluationResult {
 }
 
 /**
+ * Where an assigned value came from: the reader, an axiom (any variable in
+ * `forcedTrueVariableIds`), or a default nobody confirmed (any variable in
+ * `defaultVariableIds`).
+ */
+export type TCoreAssignedBy = "reader" | "axiom" | "default"
+
+/**
+ * An accepted premise whose value is unknown only because inference never runs
+ * from right to left; an entry of
+ * `TCoreArgumentEvaluationResult.unresolvedAcceptances`.
+ */
+export interface TCoreUnresolvedAcceptance {
+    premiseId: string
+    /** The whole left side of the premise's accepted `implies` or `iff`. */
+    expressionId: string
+    /**
+     * Every variable in the left side, once each, in reading order. It does
+     * not say that each of them needs a value.
+     */
+    variableIds: string[]
+    /** The value the left side as a whole needs for the premise to hold. */
+    neededValue: boolean
+}
+
+/**
  * One conflict between the reader's values and a premise the reader accepted;
  * an entry of `TCoreArgumentEvaluationResult.acceptanceConflicts`.
  * Discriminated by `kind`.
@@ -398,45 +458,29 @@ export type TCoreAcceptanceConflict =
           /**
            * The premise's accepted `implies` or `iff` would infer a value
            * for its consequent's variable that disagrees with the value the
-           * reader assigned it. The reader's value stands.
+           * variable was assigned. The assigned value stands.
            */
           kind: "assignmentContradicted"
           premiseId: string
           /** The premise's root `implies` or `iff`. */
           expressionId: string
-          /** The consequent's variable, which the reader assigned. */
+          /** The consequent's variable. */
           variableId: string
-          /** The value the reader assigned. */
+          /** The value the variable was assigned. */
           assignedValue: boolean
+          /** Who assigned it. Only `"reader"` is a value someone gave. */
+          assignedBy: TCoreAssignedBy
           /**
            * What the step would have written into the variable, after a
-           * negated consequent's flip.
+           * negated consequent's flip. {@link CONTESTED} when an `iff` has a
+           * contested left side.
            */
           inferredValue: TCoreQuadrivalentValue
-      }
-    | {
           /**
-           * The premise holds only if its antecedent takes a value that
-           * inference will not supply, because inference runs only from the
-           * antecedent to the consequent. For an `implies` this is a false
-           * consequent with an unknown antecedent; for an `iff`, a known
-           * consequent with an unknown antecedent. The premise's own value is
-           * unknown.
+           * The left side's variables whose values the step consumed, as on
+           * `TCoreDerivationStep`.
            */
-          kind: "antecedentUnresolved"
-          premiseId: string
-          /**
-           * The antecedent: the root's first operand. A compound antecedent
-           * is named whole, never one of its parts.
-           */
-          expressionId: string
-          /**
-           * Present only when the antecedent is a single variable, looked
-           * through formula nodes.
-           */
-          variableId?: string
-          /** The value the antecedent needs for the premise to hold. */
-          neededValue: boolean
+          fromVariableIds: string[]
       }
     | {
           /**
@@ -448,6 +492,18 @@ export type TCoreAcceptanceConflict =
           kind: "acceptedPremiseFalse"
           premiseId: string
           /** The premise's root. */
+          expressionId: string
+      }
+    | {
+          /**
+           * The premise's accepted `implies` or `iff` infers nothing, because
+           * its right side is not a variable or a negated variable (grammar
+           * rule `D-8`). Reported when the premise is not `false`; never for
+           * a derivation premise.
+           */
+          kind: "acceptedPremiseInert"
+          premiseId: string
+          /** The right side. */
           expressionId: string
       }
 

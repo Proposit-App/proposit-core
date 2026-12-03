@@ -6,6 +6,23 @@ import type {
 import type { TArgumentEvaluationContext } from "./argument-evaluation.js"
 
 /**
+ * The premise of this argument a variable is bound to, or `undefined` for any
+ * other variable. Evaluation reads such a variable through that premise and
+ * ignores a value assigned to the variable itself.
+ */
+export function getInternallyBoundPremiseId(
+    ctx: TArgumentEvaluationContext,
+    variableId: string
+): string | undefined {
+    const variable = ctx.getVariable(variableId)
+    return variable !== undefined &&
+        isPremiseBound(variable) &&
+        variable.boundArgumentId === ctx.argumentId
+        ? variable.boundPremiseId
+        : undefined
+}
+
+/**
  * Build a resolver that lazily evaluates internally premise-bound variables
  * by evaluating their bound premise's expression tree under the same
  * assignment. Claim-bound and externally-bound variables are read straight
@@ -23,15 +40,11 @@ export function createPremiseBoundResolver(
         if (cache.has(variableId)) {
             return cache.get(variableId)!
         }
-        const variable = ctx.getVariable(variableId)
-        if (
-            !variable ||
-            !isPremiseBound(variable) ||
-            variable.boundArgumentId !== ctx.argumentId
-        ) {
+        const boundPremiseId = getInternallyBoundPremiseId(ctx, variableId)
+        if (boundPremiseId === undefined) {
             return assignment.variables[variableId] ?? null
         }
-        const boundPremise = ctx.getPremise(variable.boundPremiseId)
+        const boundPremise = ctx.getPremise(boundPremiseId)
         if (!boundPremise) {
             cache.set(variableId, null)
             return null
