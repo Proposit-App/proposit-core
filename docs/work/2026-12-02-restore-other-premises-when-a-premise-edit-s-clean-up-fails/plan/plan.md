@@ -4,8 +4,8 @@ Implements `spec/spec.md` beside this folder. "Criterion N" is its acceptance
 criterion N. `AE` is `src/lib/core/argument-engine.ts`, `PE` is
 `src/lib/core/premise-engine.ts`; line numbers are at `d931c6a9`.
 
-Start only once the maintainer has answered the spec's decisions. If decision 1
-is no, skip step 3 and criterion 5. No test title, comment or message may
+The maintainer answered the spec's decisions on 2026-12-03; every step and
+criterion applies. No test title, comment or message may
 mention the work item, its stages, or `docs/work`. A failing test is committed
 with the step that makes it pass, so every commit leaves the tests green.
 

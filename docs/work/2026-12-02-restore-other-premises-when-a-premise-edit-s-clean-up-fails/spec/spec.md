@@ -127,6 +127,9 @@ A throwaway prototype of this design passed all existing tests and criteria
 
 ## Decisions for the maintainer
 
+Answered by the maintainer on 2026-12-03: (1) yes, include `engine.normalize()`;
+(2) not in this item; (3) its own item, now filed. The questions as asked:
+
 1. **Include `engine.normalize()`?** Recommended: yes. It is the same defect,
    fixed by the same mechanism in one line.
 2. **Should the building and repairing calls in the sweep also be undone on
