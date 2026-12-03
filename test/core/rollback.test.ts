@@ -404,7 +404,9 @@ describe("ArgumentEngine rollback keeps premise objects", () => {
             },
         }
 
-        expect(() => engine.rollback(bad)).toThrow()
+        expect(() => engine.rollback(bad)).toThrow(
+            /Variable symbol "Q" already exists/
+        )
 
         expect(engine.snapshot()).toEqual(before)
         expect(engine.getPremise("p2")).toBe(held)
