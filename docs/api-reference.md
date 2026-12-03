@@ -2121,7 +2121,7 @@ Optional map of the evaluator's authoritative propagated variable values. Popula
 
 ### `TCoreArgumentEvaluationResult.variableProvenance?: Record<string, TCoreVariableProvenance>`
 
-Where each of those values came from, keyed identically and under the same `includeDiagnostics` gate.
+Where each of those values came from, under the same `includeDiagnostics` gate. It has every key of `propagatedVariableValues`, and also one for some variables bound to a premise of the same argument (below), so every variable in `contestedVariableIds` has an entry.
 
 ```typescript
 type TCoreValueOrigin = "asserted" | "derived" | "contested" | "unassigned"

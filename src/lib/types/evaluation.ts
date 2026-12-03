@@ -423,9 +423,11 @@ export interface TCoreArgumentEvaluationResult {
      */
     propagatedVariableValues?: TCoreResolvedVariableValues
     /**
-     * Where each propagated value came from, keyed like
-     * `propagatedVariableValues`. Populated only when
-     * `includeDiagnostics: true`.
+     * Where each propagated value came from. Has every key of
+     * `propagatedVariableValues`, and one for each variable bound to a premise
+     * of the same argument that an accepted step gave a value as early as its
+     * premise did, or contested. So every variable in `contestedVariableIds`
+     * has an entry. Populated only when `includeDiagnostics: true`.
      */
     variableProvenance?: Record<string, TCoreVariableProvenance>
 }

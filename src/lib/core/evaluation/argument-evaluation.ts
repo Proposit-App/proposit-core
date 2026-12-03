@@ -865,15 +865,24 @@ export function evaluateArgument(
                   ])
               )
             : undefined
+        // Inference also explains some variables bound to a premise of this
+        // argument, which `referencedVariableIds` leaves out.
+        const explainedVariableIds = allVariableIds.filter(
+            (vid) =>
+                propagation.provenance[vid] !== undefined &&
+                getInternallyBoundPremiseId(ctx, vid) !== undefined
+        )
         const variableProvenance = includeDiagnostics
             ? Object.fromEntries(
-                  referencedVariableIds.map((vid) => [
-                      vid,
-                      propagation.provenance[vid] ?? {
-                          value: null,
-                          origin: "unassigned" as const,
-                      },
-                  ])
+                  [...referencedVariableIds, ...explainedVariableIds].map(
+                      (vid) => [
+                          vid,
+                          propagation.provenance[vid] ?? {
+                              value: null,
+                              origin: "unassigned" as const,
+                          },
+                      ]
+                  )
               )
             : undefined
 

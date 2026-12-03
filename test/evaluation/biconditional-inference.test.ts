@@ -469,6 +469,50 @@ describe("where a value is said to come from", () => {
         ])
     })
 
+    it("explains a premise-bound variable a step contests or gives a value to", () => {
+        const contested = run(
+            {
+                conclusion: D,
+                premises: [implies(A, B), implies(C, not(V)), implies(V, D)],
+                premiseBoundVariables: [{ name: "V", premise: 0 }],
+            },
+            { A: true, C: true }
+        )
+        const contestedId = contested.built.variableId("V")
+        expect(contested.result.contestedVariableIds).toContain(contestedId)
+        for (const id of contested.result.contestedVariableIds ?? []) {
+            expect(
+                contested.result.variableProvenance?.[id]?.contestedBy
+            ).not.toHaveLength(0)
+        }
+        expect(
+            contested.result.variableProvenance?.[contestedId]
+        ).toMatchObject({
+            origin: "contested",
+            contestedBy: [
+                {
+                    premiseId: contested.built.premiseIds[1],
+                    inferredValue: false,
+                },
+            ],
+        })
+
+        const derived = run(
+            {
+                conclusion: D,
+                premises: [or(X, Y), implies(C, V), implies(V, D)],
+                premiseBoundVariables: [{ name: "V", premise: 0 }],
+            },
+            { C: true }
+        )
+        expect(
+            derived.result.variableProvenance?.[derived.built.variableId("V")]
+        ).toMatchObject({
+            origin: "derived",
+            derivedBy: { premiseId: derived.built.premiseIds[1] },
+        })
+    })
+
     /** The closure's own result, which also covers premise-bound variables. */
     function close(built: TBuiltArgument, reader: TReader) {
         const { engine } = built
