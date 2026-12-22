@@ -10,3 +10,5 @@
   advisories (2 critical) to 4 (none critical or high). The 4 left are in
   `semver`, `minimatch` and `esbuild`, held by `peggy`, `typedoc` and `vite`.
   The published package's own dependencies had no advisories and are unchanged.
+- Add a `LICENSE` file with the MIT text. `package.json` already declared MIT, but
+  neither the repository nor the published package contained the licence itself.
