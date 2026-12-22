@@ -1,0 +1,6 @@
+tcw-version: 4.4.2
+title: Keep a premise's metadata when an argument file is imported
+stage: inbox
+priority: medium
+tags:
+- bug
